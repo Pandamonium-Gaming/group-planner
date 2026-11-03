@@ -242,6 +242,9 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   database rollback and cascading deletion. The v2 library has no remote retry.
   Trials can create private/public builds and private copies, but cannot publish
   or browse other users' group-only builds.
+* Siege event and roster reads, signups, withdrawals and status updates now use
+  signed PostgreSQL APIs. Group scope, effective permissions and signup
+  character ownership are enforced server-side.
 * A forward standalone migration moves loaner cleanup to AFTER DELETE, covering
   character/group cascades and shared loaners in real PostgreSQL tests.
   Ship maintenance is disabled by default and requires explicit enablement plus

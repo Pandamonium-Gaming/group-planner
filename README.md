@@ -647,6 +647,11 @@ Party lists and party/roster mutations also use signed PostgreSQL APIs in
 standalone mode. Effective party permissions are checked server-side; roster
 assignments cannot attach characters from another group.
 
+Siege event and roster reads and mutations use signed PostgreSQL APIs in
+standalone mode. Event changes require creator ownership or the roster-edit
+permission, and signups are restricted to the signed-in user's characters in
+the same group.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,
