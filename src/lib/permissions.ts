@@ -304,6 +304,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<GroupRole, Set<string>> = {
     'events_delete_any',
     'events_manage_rsvps',
     // Parties
+    'parties_read',
     'parties_create',
     'parties_edit_any',
     'parties_delete_any',
@@ -335,6 +336,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<GroupRole, Set<string>> = {
     'events_edit_own',
     'events_delete_own',
     // Parties
+    'parties_read',
     'parties_create',
     'parties_edit_own',
     'parties_delete_own',

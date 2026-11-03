@@ -643,6 +643,10 @@ The signed-in home page loads approved group memberships from the app-owned
 `/api/groups/mine` endpoint in standalone mode; pending group requests are not
 included.
 
+Party lists and party/roster mutations also use signed PostgreSQL APIs in
+standalone mode. Effective party permissions are checked server-side; roster
+assignments cannot attach characters from another group.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,

@@ -29,6 +29,7 @@ async function run() {
       resolve(root, 'scripts', '__tests__', 'standalone-games.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-settings.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-events.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'standalone-parties.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-transfer.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-achievements.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-admin-notifications.test.mts'),

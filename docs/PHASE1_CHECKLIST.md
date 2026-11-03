@@ -292,6 +292,10 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
 * The signed-in home page now loads approved group memberships from a signed
   PostgreSQL endpoint. Pending memberships remain excluded and creator/role
   metadata is preserved.
+* Party reads and CRUD/roster mutations now use signed PostgreSQL APIs with
+  effective permission checks and same-group character validation. Local tests
+  cover ownership, explicit permission denials, invalid role requirements and
+  roster operations.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.
