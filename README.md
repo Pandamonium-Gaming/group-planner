@@ -469,6 +469,62 @@ and permission overrides, private RPC access and immediate session revocation.
 It never copies source data into this fixture database. The same check runs in CI
 against disposable PostgreSQL.
 
+#### Local production snapshot
+
+The same Docker database server can hold a **separate** database named
+`group_planner_production_mirror`. It is a point-in-time application-data copy,
+not ongoing replication. It does not replace the development rehearsal or the
+validation database, and it never writes to production.
+
+Create that empty database locally first (this fails rather than overwriting an
+existing database):
+
+```powershell
+docker compose --env-file .env.rehearsal -f docker-compose.rehearsal.yml exec -T db psql -U postgres -d group_planner_rehearsal -c "CREATE DATABASE group_planner_production_mirror;"
+```
+
+Set
+`REHEARSAL_PRODUCTION_DATABASE_URL` in the ignored `.env.rehearsal` file to its
+loopback URL. Supply the production connection URL only through the temporary
+server environment variable `REHEARSAL_SOURCE_DATABASE_URL`, then run:
+
+```powershell
+try {
+    corepack yarn db:mirror-production
+} finally {
+    Remove-Item Env:\REHEARSAL_SOURCE_DATABASE_URL -ErrorAction SilentlyContinue
+}
+```
+
+The source is read-only and disconnected before the local restore begins. Only
+the production project is accepted in this explicit mode. Existing targets are
+never overwritten. The untouched original archive and exact table manifests are
+kept in an ignored, timestamped `.backups` directory.
+
+Production's `public.users` foreign key to `auth.users` is deliberately omitted
+from the standalone restore. This is recorded in `schema-adjustments.json` and
+the archive restore list; application account IDs and table contents remain
+unchanged. Unexpected external foreign keys stop the rehearsal. Supabase login
+accounts, sessions, tokens and storage file contents are **not** copied.
+
+To recheck the saved copy without connecting to production, pass its specific
+snapshot directory:
+
+```powershell
+corepack yarn db:check-mirror .backups\<snapshot-directory>
+```
+
+The copy contains private profiles, audit history and saved webhook credentials.
+Do not share it or start Discord workers, schedulers or an incompletely converted
+application against it. Restoring data before audit triggers avoids historical
+notification backfill; existing queue entries are preserved, not dispatched.
+Keep this snapshot pristine until a separate working-copy/adoption rehearsal is
+ready. Do not run `prisma migrate deploy` directly against an imported snapshot:
+its application schema is populated but has no Prisma migration metadata.
+The mirror check also reads every copied profile, group and membership through
+the Prisma services, enforcing read-only database connections and removing
+Supabase credentials from the check process.
+
 The checked-in Prisma baseline contains schema only, including existing SQL
 functions, triggers, constraints and RLS policies that Prisma cannot generate.
 The `auth` helper schema is a temporary, local implementation of imported
@@ -483,6 +539,12 @@ Standalone services are gated by server-only `APP_DATA_BACKEND=postgres` and
 Keep `APP_DATA_BACKEND` unset on current deployments. Do not start a mixed
 standalone/Supabase application or switch production flags until all runtime
 paths, storage migration and interactive OAuth validation have passed.
+
+The standalone profile GET/PATCH, public group listing, signed-in group lookup
+and permission endpoint now use PostgreSQL services. Profile writes target only
+the signed session's application account; group discovery excludes webhook
+credentials. These endpoints are not evidence that the remaining group/member,
+character or feature routes have been converted.
 
 Stop just this rehearsal without deleting its data:
 

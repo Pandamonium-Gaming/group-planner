@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerAuthStack } from '@/lib/authStack';
 import { auth } from '@/auth';
 import { createClient } from '@supabase/supabase-js';
-import { findOrCreateUserProfileById } from '@/server/users/user-profile-repository';
+import { findOrCreateUserProfileById, updateUserProfileById, type UserProfileUpdate } from '@/server/users/user-profile-repository';
+import { getDataBackend } from '@/server/data/backend';
 
 type AuthContext = {
   userId: string | null;
@@ -14,6 +15,9 @@ type AuthContext = {
 
 async function resolveAuthContext(request: NextRequest): Promise<AuthContext> {
   const stack = getServerAuthStack();
+  if (getDataBackend() === 'postgres' && stack !== 'v2') {
+    throw new Error('Standalone profile access requires auth v2');
+  }
 
   if (stack === 'v2') {
     const session = await auth();
@@ -126,18 +130,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Display name must be at most 100 characters without control characters' }, { status: 400 });
     }
 
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseServiceRole = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!supabaseUrl || !supabaseServiceRole) {
-      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
-    }
-
-    const adminClient = createClient(supabaseUrl, supabaseServiceRole);
-    await findOrCreateUserProfileById(authContext.userId, {
-      discordId: authContext.discordId, discordUsername: authContext.discordUsername,
-      discordAvatar: authContext.discordAvatar, displayName: authContext.displayName,
-    });
-    const updatePayload: Record<string, unknown> = {};
+    const updatePayload: UserProfileUpdate = {};
 
     if (typeof body.timezone === 'string') {
       updatePayload.timezone = body.timezone;
@@ -151,22 +144,14 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'No updates provided' }, { status: 400 });
     }
 
-    const { error } = await adminClient
-      .from('users')
-      .update(updatePayload)
-      .eq('id', authContext.userId);
-
-    if (error) {
-      return NextResponse.json({ error: 'Failed to update profile', details: error.message }, { status: 500 });
-    }
-
-    const profile = await findOrCreateUserProfileById(authContext.userId, {
+    const existing = await findOrCreateUserProfileById(authContext.userId, {
       discordId: authContext.discordId,
       discordUsername: authContext.discordUsername,
       discordAvatar: authContext.discordAvatar,
-      displayName: body.display_name ?? authContext.displayName,
-      timezone: typeof body.timezone === 'string' ? body.timezone : 'UTC',
+      displayName: authContext.displayName,
     });
+    if (!existing) return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
+    const profile = await updateUserProfileById(authContext.userId, updatePayload);
 
     return NextResponse.json({ profile });
   } catch (error) {

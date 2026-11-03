@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { createClient } from '@supabase/supabase-js';
 import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
+import { getDataBackend } from '@/server/data/backend';
 
 type RequestUserContext = {
   candidateUserIds: string[];
@@ -15,6 +16,10 @@ async function resolveRequestUserContext(request: NextRequest): Promise<RequestU
 
   if (sessionUserId) {
     candidateUserIds.add(sessionUserId);
+  }
+
+  if (getDataBackend() === 'postgres') {
+    return { candidateUserIds: Array.from(candidateUserIds) };
   }
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;

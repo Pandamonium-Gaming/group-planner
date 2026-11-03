@@ -5,8 +5,9 @@ import PostgresAdapter from '@auth/pg-adapter';
 import { Pool } from 'pg';
 import { getPrisma } from '../../src/server/data/prisma.ts';
 import { resolveStandaloneDiscordUser } from '../../src/server/users/discord-identity.ts';
-import { findUserProfileById } from '../../src/server/users/user-profile-repository.ts';
+import { findUserProfileById, updateUserProfileById } from '../../src/server/users/user-profile-repository.ts';
 import { getGroupPermissionsSnapshot } from '../../src/server/permissions/group-permissions-service.ts';
+import { findStandaloneGroupBySlug, listStandalonePublicGroups } from '../../src/server/groups/group-repository.ts';
 
 const connectionString = process.env.GP_STANDALONE_TEST_DATABASE_URL;
 
@@ -39,14 +40,32 @@ test('standalone identity, permissions and database session revocation work with
       data: { id: originalId, discord_id: discordId, discord_username: 'Old name', display_name: 'Custom name', timezone: 'Europe/London' },
     });
     await database.groups.create({
-      data: { id: groupId, name: 'Standalone validation', slug: `validation-${groupId}`, created_by: originalId },
+      data: {
+        id: groupId, name: 'Standalone validation', slug: `validation-${groupId}`, created_by: originalId,
+        group_webhook_url: 'https://discord.com/api/webhooks/123/private-fixture-token',
+      },
     });
+    const group = await findStandaloneGroupBySlug(`validation-${groupId}`);
+    assert.ok(group);
+    assert.equal(group.id, groupId);
+    assert.equal(Object.keys(group).some(key => key.includes('webhook')), false, 'Discovery must not return webhook credentials');
+    assert.equal((await listStandalonePublicGroups()).some(row => row.id === groupId), false);
+    await database.groups.update({ where: { id: groupId }, data: { is_public: true } });
+    assert.equal((await listStandalonePublicGroups()).some(row => row.id === groupId), true);
+    assert.equal(await findStandaloneGroupBySlug(`missing-${groupId}`), null);
     await database.group_members.create({ data: { group_id: groupId, user_id: originalId, role: 'member' } });
     assert.equal(await resolveStandaloneDiscordUser(discordId, { displayName: 'Current Discord name', avatarUrl: null }), originalId);
     const profile = await findUserProfileById(originalId);
     assert.equal(profile?.display_name, 'Custom name');
     assert.equal(profile?.discord_username, 'Current Discord name');
     assert.equal(profile?.timezone, 'Europe/London');
+    const updatedProfile = await updateUserProfileById(originalId, { display_name: 'Local edited name', timezone: 'Europe/Amsterdam' });
+    assert.equal(updatedProfile.id, originalId);
+    assert.equal(updatedProfile.display_name, 'Local edited name');
+    assert.equal(updatedProfile.timezone, 'Europe/Amsterdam');
+    assert.equal(updatedProfile.discord_id, discordId);
+    await assert.rejects(updateUserProfileById(randomUUID(), { display_name: 'Missing account' }),
+      'A missing standalone account must never be auto-provisioned during profile updates');
     const permissions = await getGroupPermissionsSnapshot(groupId, [originalId]);
     assert.equal(permissions?.role, 'member');
     assert.ok(permissions?.permissions.includes('events_create'));

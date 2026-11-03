@@ -212,8 +212,18 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
 * Production authentication must not switch without a separate user approval.
 * A read-only development snapshot was exported to a local archive, the source
   disconnected, then restored into a separate PostgreSQL 17 container.
-* All 58 application tables matched exact row counts and content digests;
-  constraints were validated. No production data was copied or modified.
+* The initial development copy matched all 58 application tables by exact row
+  counts and content digests; constraints were validated.
+* A later user-approved read-only production snapshot was restored into the
+  separate local `group_planner_production_mirror` database. All 58 tables matched
+  the exported snapshot exactly; no production writes occurred. Production's
+  `public.users` foreign key to `auth.users` was explicitly omitted and recorded,
+  preserving account IDs without copying Supabase login tables or credentials.
+* Migration 018 is integrated into the auth branch and carried forward as a new
+  standalone migration without editing the existing baseline.
+* Standalone profile updates, safe group discovery and permission identity
+  resolution no longer require or fall back to Supabase credentials. Route and
+  real PostgreSQL regression checks cover these services.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.

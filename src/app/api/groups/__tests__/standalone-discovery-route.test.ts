@@ -1,0 +1,59 @@
+/** @jest-environment node */
+import { NextRequest } from 'next/server';
+import { GET as getBySlug } from '../by-slug/route';
+import { GET as getPublic } from '../public/route';
+import { auth } from '@/auth';
+import { findStandaloneGroupBySlug, listStandalonePublicGroups } from '@/server/groups/group-repository';
+import { createClient } from '@supabase/supabase-js';
+
+jest.mock('@/auth', () => ({ auth: jest.fn() }));
+jest.mock('@/server/groups/group-repository', () => ({
+  findStandaloneGroupBySlug: jest.fn(), listStandalonePublicGroups: jest.fn(),
+}));
+jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
+
+const originalEnvironment = { ...process.env };
+beforeEach(() => {
+  jest.clearAllMocks();
+  process.env.APP_DATA_BACKEND = 'postgres';
+  delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  jest.mocked(auth).mockResolvedValue(null);
+});
+afterEach(() => { process.env = { ...originalEnvironment }; });
+const request = () => new NextRequest('http://localhost/api/groups/by-slug?slug=example');
+
+it('denies group lookup without a signed session', async () => {
+  expect((await getBySlug(request())).status).toBe(401);
+  expect(findStandaloneGroupBySlug).not.toHaveBeenCalled();
+  expect(createClient).not.toHaveBeenCalled();
+});
+
+it('looks up the requested group locally for a signed session', async () => {
+  jest.mocked(auth).mockResolvedValue({ user: { id: 'local-user', discordId: null }, expires: '2099-01-01' });
+  jest.mocked(findStandaloneGroupBySlug).mockResolvedValue(null);
+  expect((await getBySlug(request())).status).toBe(404);
+  expect(findStandaloneGroupBySlug).toHaveBeenCalledWith('example');
+  expect(createClient).not.toHaveBeenCalled();
+});
+
+it('lists public groups without requiring a session or remote credentials', async () => {
+  jest.mocked(listStandalonePublicGroups).mockResolvedValue([{
+    id: 'group-1', slug: 'example', name: 'Example', group_icon_url: null, public_description: null, recruitment_open: false,
+  }]);
+  const response = await getPublic();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ groups: [{ slug: 'example' }] });
+  expect(auth).not.toHaveBeenCalled();
+  expect(createClient).not.toHaveBeenCalled();
+});
+
+it('returns an explicit failure instead of falling back to Supabase or an empty success', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    jest.mocked(listStandalonePublicGroups).mockRejectedValueOnce(new Error('Local database unavailable'));
+    expect((await getPublic()).status).toBe(500);
+    expect(log).toHaveBeenCalled();
+    expect(createClient).not.toHaveBeenCalled();
+  } finally { log.mockRestore(); }
+});

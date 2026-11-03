@@ -8,30 +8,58 @@ import { Client } from 'pg';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 type TableDigest = { count: number; digest: string };
 type Manifest = Record<string, TableDigest>;
+type RehearsalSource = 'development' | 'production';
 
-export function validateRehearsalTarget(targetValue: string) {
+type ExternalForeignKey = { table_name: string; constraint_name: string; definition: string };
+
+export function validateExternalForeignKeys(keys: ExternalForeignKey[]) {
+  for (const key of keys) {
+    if (key.table_name !== 'users' || key.constraint_name !== 'users_id_fkey'
+      || key.definition !== 'FOREIGN KEY (id) REFERENCES auth.users(id) ON DELETE CASCADE') {
+      throw new Error('Unsupported cross-schema foreign key; inspect source schema before restoring');
+    }
+  }
+}
+
+export function standaloneRestoreList(list: string, keys: ExternalForeignKey[]) {
+  validateExternalForeignKeys(keys);
+  let removed = 0;
+  const result = list.split('\n').map(line => {
+    if (!line.startsWith(';') && /^\d+; \d+ \d+ FK CONSTRAINT public users users_id_fkey \S+\s*$/.test(line)
+      && keys.some(key => key.constraint_name === 'users_id_fkey')) {
+      removed++;
+      return `; ${line}`;
+    }
+    return line;
+  }).join('\n');
+  if (removed !== keys.length) throw new Error('Foreign key archive inventory differs from inspected source');
+  return result;
+}
+
+export function validateRehearsalTarget(targetValue: string, source: RehearsalSource = 'development') {
   const target = new URL(targetValue);
   if (!['postgres:', 'postgresql:'].includes(target.protocol)) {
     throw new Error('Expected PostgreSQL URLs');
   }
-  if (!['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname)
-    || target.pathname !== '/group_planner_rehearsal' || target.search || target.hash) {
-    throw new Error('Target must be the loopback group_planner_rehearsal database');
+  const database = source === 'production' ? 'group_planner_production_mirror' : 'group_planner_rehearsal';
+  if (!['127.0.0.1', 'localhost'].includes(target.hostname)
+    || target.pathname !== `/${database}` || target.search || target.hash) {
+    throw new Error(`Target must be the loopback ${database} database without URL parameters`);
   }
   return target;
 }
 
-export function validateRehearsalUrls(sourceValue: string, targetValue: string) {
+export function validateRehearsalUrls(sourceValue: string, targetValue: string, sourceName: RehearsalSource = 'development') {
   const source = new URL(sourceValue);
-  const target = validateRehearsalTarget(targetValue);
+  const target = validateRehearsalTarget(targetValue, sourceName);
   if (!['postgres:', 'postgresql:'].includes(source.protocol)) throw new Error('Expected PostgreSQL source URL');
-  const developmentProject = 'uphtjyfuuhhekvwtzgon';
-  const directDevelopment = source.hostname === `db.${developmentProject}.supabase.co`;
-  const pooledDevelopment = source.hostname.endsWith('.pooler.supabase.com')
-    && decodeURIComponent(source.username) === `postgres.${developmentProject}`;
-  if ((!directDevelopment && !pooledDevelopment) || source.hash
+  const project = sourceName === 'production' ? 'yrwgqjjwmsryhyvybyqe' : 'uphtjyfuuhhekvwtzgon';
+  const direct = source.hostname === `db.${project}.supabase.co`;
+  const pooled = source.hostname.endsWith('.pooler.supabase.com')
+    && decodeURIComponent(source.username) === `postgres.${project}`;
+  if ((!direct && !pooled) || source.pathname !== '/postgres' || source.hash
     || [...source.searchParams.keys()].some(key => key !== 'sslmode')) {
-    throw new Error('Rehearsal source must be the development Supabase project');
+    throw new Error(`Rehearsal source must be the ${sourceName} Supabase project`);
   }
   return { source, target };
 }
@@ -64,7 +92,7 @@ function quoteIdentifier(value: string) {
   return `"${value.replaceAll('"', '""')}"`;
 }
 
-async function manifest(client: Client): Promise<Manifest> {
+export async function readTableManifest(client: Client): Promise<Manifest> {
   const tables = await client.query<{ tablename: string }>(
     "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename",
   );
@@ -89,22 +117,40 @@ export function assertManifestsMatch(source: Manifest, target: Manifest) {
 }
 
 async function run() {
+  const args = process.argv.slice(2);
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--production')) {
+    throw new Error('Usage: rehearse-postgres.mts [--production]');
+  }
+  const sourceName: RehearsalSource = args[0] === '--production' ? 'production' : 'development';
   const { source, target } = validateRehearsalUrls(
-    process.env.DATABASE_URL || '', process.env.REHEARSAL_DATABASE_URL || '',
+    sourceName === 'production' ? process.env.REHEARSAL_SOURCE_DATABASE_URL || '' : process.env.DATABASE_URL || '',
+    sourceName === 'production' ? process.env.REHEARSAL_PRODUCTION_DATABASE_URL || '' : process.env.REHEARSAL_DATABASE_URL || '',
+    sourceName,
   );
   const sourceClient = new Client({ connectionString: source.href, connectionTimeoutMillis: 15000 });
   const targetClient = new Client({ connectionString: target.href, connectionTimeoutMillis: 15000 });
-  const directory = resolve(root, '.backups', `rehearsal-${new Date().toISOString().replaceAll(/[:.]/g, '-')}`);
-  const archive = resolve(directory, 'development-public.dump');
+  const directory = resolve(root, '.backups', `rehearsal-${sourceName}-${new Date().toISOString().replaceAll(/[:.]/g, '-')}`);
+  const archive = resolve(directory, `${sourceName}-public.dump`);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   let expected: Manifest;
+  let externalKeys: ExternalForeignKey[];
   // Finish all source access before opening a writable target connection.
   await sourceClient.connect();
   try {
     await sourceClient.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await sourceClient.query("SET LOCAL statement_timeout='120s'");
     const snapshot = (await sourceClient.query<{ snapshot: string }>('SELECT pg_export_snapshot() AS snapshot')).rows[0].snapshot;
-    expected = await manifest(sourceClient);
+    externalKeys = (await sourceClient.query<ExternalForeignKey>(`
+      SELECT owned.relname AS table_name, c.conname AS constraint_name,
+        pg_get_constraintdef(c.oid) AS definition
+      FROM pg_constraint c
+      JOIN pg_class owned ON owned.oid=c.conrelid
+      JOIN pg_class referenced ON referenced.oid=c.confrelid
+      JOIN pg_namespace n ON n.oid=referenced.relnamespace
+      WHERE c.contype='f' AND c.connamespace='public'::regnamespace AND n.nspname<>'public'
+    `)).rows;
+    validateExternalForeignKeys(externalKeys);
+    expected = await readTableManifest(sourceClient);
     command('pg_dump', [
       '--format=custom', '--schema=public', '--no-owner', '--no-acl',
       `--snapshot=${snapshot}`, '--file', archive,
@@ -112,7 +158,16 @@ async function run() {
     await sourceClient.query('COMMIT');
   } finally { await sourceClient.end(); }
   await writeFile(resolve(directory, 'source-manifest.json'), JSON.stringify(expected, null, 2), { mode: 0o600 });
-  console.log(`Read-only development dump completed: ${Object.keys(expected).length} tables. Source disconnected.`);
+  const restoreList = resolve(directory, 'standalone-restore.list');
+  await writeFile(restoreList, standaloneRestoreList(
+    command('pg_restore', ['--list', archive], target, false), externalKeys,
+  ), { mode: 0o600 });
+  await writeFile(resolve(directory, 'schema-adjustments.json'), JSON.stringify({
+    source: sourceName,
+    omittedForeignKeys: externalKeys,
+    reason: 'Application IDs are preserved; Supabase auth users and login credentials are not copied.',
+  }, null, 2), { mode: 0o600 });
+  console.log(`Read-only ${sourceName} dump completed: ${Object.keys(expected).length} tables. Source disconnected.`);
 
   await targetClient.connect();
   try {
@@ -135,10 +190,10 @@ async function run() {
     // pg_restore loads data before triggers are created, preventing alert/backfill side effects.
     command('pg_restore', [
       '--single-transaction', '--exit-on-error', '--no-owner', '--no-acl',
-      '--dbname', target.pathname.slice(1), archive,
+      '--use-list', restoreList, '--dbname', target.pathname.slice(1), archive,
     ], target, false);
     await targetClient.query(await readFile(resolve(root, 'docker', 'rehearsal', 'harden.sql'), 'utf8'));
-    const actual = await manifest(targetClient);
+    const actual = await readTableManifest(targetClient);
     assertManifestsMatch(expected, actual);
     const invalid = await targetClient.query("SELECT 1 FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace WHERE n.nspname='public' AND NOT c.convalidated");
     if (invalid.rowCount) throw new Error('Unvalidated constraints remain in the restored target');

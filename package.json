@@ -24,6 +24,8 @@
     "db:validate": "prisma validate",
     "db:migrate": "prisma migrate deploy",
     "db:rehearse": "node --env-file=.env.local --env-file=.env.rehearsal scripts/rehearse-postgres.mts",
+    "db:mirror-production": "node --env-file=.env.rehearsal scripts/rehearse-postgres.mts --production",
+    "db:check-mirror": "node --env-file=.env.rehearsal --import tsx scripts/check-production-mirror.mts",
     "db:check-standalone": "node scripts/check-standalone.mts",
     "version:bump": "node scripts/version-bump.js",
     "version:patch": "node scripts/version-bump.js patch",

@@ -19,6 +19,7 @@ jest.mock('@/lib/authStack', () => ({
 
 jest.mock('@/server/users/user-profile-repository', () => ({
   findOrCreateUserProfileById: jest.fn(),
+  updateUserProfileById: jest.fn(),
 }));
 
 jest.mock('@supabase/supabase-js', () => ({
