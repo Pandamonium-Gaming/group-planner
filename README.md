@@ -628,6 +628,14 @@ non-negative integers and attribute first unlocks to the signed account. The v2
 hook clears stale achievement data and reports failed reads; it does not retry
 through Supabase.
 
+Site-wide and group administrator-notification settings and history also use
+signed PostgreSQL APIs. Site access is checked against the configured Discord
+administrator allowlist, group settings remain Admin-only, webhook URLs are
+never returned to clients, and preference changes retain their audit records
+and disabled-category queue handling. The notification delivery worker and
+other webhook delivery endpoints remain on the legacy path and are not enabled
+by this change.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,

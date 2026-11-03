@@ -30,6 +30,7 @@ async function run() {
       resolve(root, 'scripts', '__tests__', 'standalone-events.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-transfer.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-achievements.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'standalone-admin-notifications.test.mts'),
       resolve(root, 'scripts', '__tests__', 'delete-group-game-migration.test.mts'),
       resolve(root, 'scripts', '__tests__', 'loaner-trigger-migration.test.mts'),
       resolve(root, 'scripts', '__tests__', 'validate-game-writes-migration.test.mts')],

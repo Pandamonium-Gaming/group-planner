@@ -7,6 +7,7 @@ import { GET as settings, POST as save } from '@/app/api/group/admin-notificatio
 import { isDiscordWebhookUrl } from '@/lib/discordConfig';
 import { GET as siteSettings, POST as saveSite } from '@/app/api/admin/notifications/settings/route';
 import { isAdminCategorySettings, isAdminRoleMentions, type AdminCategorySettings, type AdminRoleMentions } from '@/lib/adminNotifications';
+import { standaloneSiteAdminContext } from '../site-admin';
 
 jest.mock('next/server', () => ({
   NextResponse: {
@@ -431,6 +432,22 @@ it('authorizes site admins using signed v2 provider identity and never reads pub
   expect(rpc).toHaveBeenLastCalledWith('save_site_admin_discord_webhook', { p_url: destination, p_actor_id: 'admin-1' });
   expect((await saveSite(request({ webhook_url: '' }))).status).toBe(200);
   expect(rpc).toHaveBeenLastCalledWith('save_site_admin_discord_webhook', { p_url: null, p_actor_id: 'admin-1' });
+});
+
+it('authorizes standalone site admins from the signed Discord identity without Supabase credentials', async () => {
+  createClient.mockClear();
+  delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  process.env.SITE_ADMIN_DISCORD_IDS = '123456789012345678';
+  auth.mockResolvedValue({ user: { id: 'admin-1', discordId: '123456789012345678' } });
+  expect(await standaloneSiteAdminContext()).toEqual({ userId: 'admin-1', allowed: true });
+  expect(createClient).not.toHaveBeenCalled();
+
+  auth.mockResolvedValue({ user: { id: 'admin-1', discordId: '000000000000000000' } });
+  expect(await standaloneSiteAdminContext()).toEqual({ userId: 'admin-1', allowed: false });
+
+  process.env.SITE_ADMIN_DISCORD_IDS = 'invalid';
+  await expect(standaloneSiteAdminContext()).rejects.toMatchObject({ code: 'site_allowlist' });
 });
 
 it('authorizes legacy site admins only through verified Discord identities, not user metadata', async () => {

@@ -258,7 +258,7 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   V2 panels show read/write failures without remote retries or default saves.
   Local checks cover credential isolation, saved overrides, malformed input,
   atomic rollback and removed-game stale saves. Webhook test/delivery endpoints
-  and administration notification settings are not converted by this milestone.
+  and game webhook configuration remain on the legacy path.
 * Events, announcements and member/guest RSVPs now have standalone PostgreSQL
   paths with effective permissions, scoped ownership and transactional writes.
   A dedicated RSVP-management permission defaults to Admins/Officers and is
@@ -279,6 +279,11 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   standalone APIs. Member visibility and Admin/Officer mutation permissions
   are checked server-side; existing achievement requirement types are computed
   from PostgreSQL application records.
+* Site-wide and group admin-notification settings/history now use signed
+  standalone APIs. Site access uses the Discord administrator allowlist; group
+  access is Admin-only. Webhook URLs remain secret, and category-based queue
+  skipping and notification audit records are retained. The delivery worker
+  remains on the legacy path and is not started.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.
