@@ -7,6 +7,7 @@ import { removeSubscriberShips, syncSubscriberShips, updateSubscriberTier, type 
 import { getWowForeverFaction, isValidWowForeverSelection, resetChangedWowProfessionRanks } from '@/games/wowforever/config';
 import { getDataBackend } from '@/server/data/backend';
 import { getStandaloneMembers, postStandaloneMember } from '@/server/groups/member-route';
+import { gameNotEnabledResponse, isGameNotEnabledError } from '@/server/game-write-errors';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -499,6 +500,7 @@ export async function POST(request: NextRequest) {
         .single();
 
       if (insertError) {
+        if (isGameNotEnabledError(insertError)) return gameNotEnabledResponse();
         return NextResponse.json({ error: 'Failed to create character', details: insertError.message }, { status: 500 });
       }
 

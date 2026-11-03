@@ -130,9 +130,10 @@ export async function readStandaloneGroupGames(userId: string, groupId: string) 
 }
 
 export async function mutateStandaloneGroupGame(userId: string, groupId: string, gameSlug: string,
-  action: 'add' | 'remove' | 'archive' | 'unarchive') {
+  action: 'add' | 'archive' | 'unarchive') {
   memberId(groupId);
   game(gameSlug);
+  if (!['add', 'archive', 'unarchive'].includes(action)) invalid('Unsupported game configuration action');
   return getPrisma().$transaction(async tx => {
     await groupLock(tx, groupId, userId);
     const membership = await tx.group_members.findUnique({ where: { group_id_user_id: { group_id: groupId, user_id: userId } } });
@@ -140,8 +141,6 @@ export async function mutateStandaloneGroupGame(userId: string, groupId: string,
     if (action === 'add') {
       await tx.group_games.upsert({ where: { group_id_game_slug: { group_id: groupId, game_slug: gameSlug } },
         create: { group_id: groupId, game_slug: gameSlug, archived: false }, update: { archived: false } });
-    } else if (action === 'remove') {
-      await tx.group_games.deleteMany({ where: { group_id: groupId, game_slug: gameSlug } });
     } else {
       const result = await tx.group_games.updateMany({ where: { group_id: groupId, game_slug: gameSlug },
         data: { archived: action === 'archive' } });
@@ -191,6 +190,9 @@ export async function mutateStandaloneMember(userId: string, body: unknown) {
     };
     const checkGame = async (gameSlug: string) => {
       const configured = await tx.group_games.findMany({ where: { group_id: groupId }, select: { game_slug: true, archived: true } });
+      if (configured.length && !configured.some(row => row.game_slug === gameSlug)) {
+        throw new MemberRequestError(409, 'This game is no longer enabled for the group', 'game_not_enabled');
+      }
       if (configured.length && !configured.some(row => row.game_slug === gameSlug && !row.archived)) {
         throw new MemberRequestError(409, 'Game is disabled or archived');
       }

@@ -5,7 +5,7 @@ import { MemberRequestError, mutateStandaloneMember, readStandaloneMembers } fro
 function failure(error: unknown) {
   if (error instanceof MemberRequestError) {
     console.warn('[members] Standalone request rejected:', error.message);
-    return NextResponse.json({ error: error.message }, { status: error.status });
+    return NextResponse.json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, { status: error.status });
   }
   console.error('[members] Standalone database request failed:', error);
   return NextResponse.json({ error: 'Member request failed' }, { status: 500 });

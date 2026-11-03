@@ -550,8 +550,16 @@ approval/removal, role/rank changes and character/profession CRUD. Mutations
 enforce effective role overrides, ownership, officer hierarchy and group/game
 scope in the database transaction. Main-character replacement and character/member
 rank updates are atomic; imported audit triggers receive the signed actor.
-Game configuration reads and administrator add/remove/archive operations also
-use PostgreSQL. The v2 hooks do not retry failed operations against Supabase.
+Game configuration reads and administrator add/archive/unarchive operations also
+use PostgreSQL. Permanent removal follows the released Game Management workflow:
+an administrator must archive the game and confirm its registry name; the last
+game cannot be deleted. Deletion removes only that group's game-tagged data,
+resets its game settings and queues one actor-attributed alert without delivering
+it. Untagged recruitment applications and group-wide data are retained.
+The released migrations 019–023 are carried forward as standalone migrations
+005–009; applied baseline/auth/loaner migrations are unchanged. Database insert
+guards reject stale writes for removed games, including writes racing deletion.
+The v2 hooks do not retry failed operations against Supabase.
 Pending applicants can read their own status without private roster access.
 
 The build library now uses standalone PostgreSQL for reads, create/update/delete,

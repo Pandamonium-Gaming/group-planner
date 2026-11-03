@@ -15,7 +15,8 @@ async function run() {
     if (!existing.rowCount) await client.query('CREATE DATABASE group_planner_rehearsal_validation');
   } finally { await client.end(); }
   target.pathname = '/group_planner_rehearsal_validation';
-  const environment = { ...process.env, APP_DATABASE_URL: target.href, GP_STANDALONE_TEST_DATABASE_URL: target.href };
+  const environment = { ...process.env, APP_DATABASE_URL: target.href,
+    GP_STANDALONE_TEST_DATABASE_URL: target.href, GP_MIGRATION_TEST_DATABASE_URL: target.href };
   for (const args of [
     [resolve(root, 'node_modules', 'prisma', 'build', 'index.js'), 'migrate', 'deploy'],
     ['--import', 'tsx', '--test',
@@ -23,7 +24,11 @@ async function run() {
       resolve(root, 'scripts', '__tests__', 'standalone-auth.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-members.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-ships.test.mts'),
-      resolve(root, 'scripts', '__tests__', 'standalone-builds.test.mts')],
+      resolve(root, 'scripts', '__tests__', 'standalone-builds.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'standalone-games.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'delete-group-game-migration.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'loaner-trigger-migration.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'validate-game-writes-migration.test.mts')],
   ]) {
     const result = spawnSync(process.execPath, args, { cwd: root, env: environment, stdio: 'inherit' });
     if (result.error || result.status !== 0) throw new Error('Standalone validation failed');

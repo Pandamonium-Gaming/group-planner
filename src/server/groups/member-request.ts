@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 export class MemberRequestError extends Error {
-  constructor(public readonly status: number, message: string) { super(message); }
+  constructor(public readonly status: number, message: string, public readonly code?: string) { super(message); }
 }
 
 export function memberObject(value: unknown): Record<string, unknown> {

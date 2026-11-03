@@ -246,6 +246,11 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   character/group cascades and shared loaners in real PostgreSQL tests.
   Ship maintenance is disabled by default and requires explicit enablement plus
   the cron secret. No workers or scheduler have been started.
+* Main's permanent game deletion, recruitment game tagging and stale-write guards
+  are integrated. New forward migrations preserve released SQL and existing
+  standalone migration checksums. Standalone deletion uses the signed actor,
+  archive/name confirmation and last-game protection. Local tests cover scope,
+  rollback, retained untagged applications, single audit creation and races.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.

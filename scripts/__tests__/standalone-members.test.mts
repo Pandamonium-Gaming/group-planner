@@ -175,8 +175,7 @@ test('standalone membership and character transactions use only local PostgreSQL
       await denied(create('member', { wow_race: 'Human', wow_class: 'mage', wow_main_spec: 'Fire' }, 'wowforever'), 409);
       await mutate('member', 'delete_character', { character_id: memberCharacter.id });
       assert.equal(await database.members.findUnique({ where: { id: memberCharacter.id } }), null);
-      await mutateStandaloneGroupGame(users.admin, groupId, 'aoc', 'remove');
-      assert.deepEqual(await readStandaloneGroupGames(users.member, groupId), []);
+      assert.deepEqual(await readStandaloneGroupGames(users.member, groupId), [{ game_slug: 'aoc', archived: false }]);
     });
   } finally {
     try {

@@ -10,7 +10,7 @@ jest.mock('@/auth', () => ({ auth: jest.fn() }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
 jest.mock('../member-service', () => ({
   MemberRequestError: class extends Error {
-    constructor(public status: number, message: string) { super(message); }
+    constructor(public status: number, message: string, public code?: string) { super(message); }
   },
   mutateStandaloneMember: jest.fn(), readStandaloneMembers: jest.fn(),
 }));
@@ -68,5 +68,13 @@ it('reports malformed requests, domain denials and unexpected database failures 
   const result = await POST(request());
   expect(result.status).toBe(500);
   expect(await result.json()).toEqual({ error: 'Member request failed' });
+  expect(createClient).not.toHaveBeenCalled();
+});
+
+it('preserves the released stale-game error code without a remote retry', async () => {
+  mockMutate.mockRejectedValue(new MemberRequestError(409, 'This game is no longer enabled for the group', 'game_not_enabled'));
+  const result = await POST(request());
+  expect(result.status).toBe(409);
+  expect(await result.json()).toEqual({ error: 'This game is no longer enabled for the group', code: 'game_not_enabled' });
   expect(createClient).not.toHaveBeenCalled();
 });
