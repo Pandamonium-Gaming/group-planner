@@ -3,8 +3,8 @@ import type { NextRequest } from 'next/server';
 import { auth } from '@/auth';
 import { getServerAuthStack } from '@/lib/authStack';
 import type { DiscordWebhookPayload, WebhookContext } from '@/lib/discord';
-import { isDiscordWebhookUrl } from '@/lib/discordConfig';
 import { AdminError } from '@/server/admin-errors';
+import { attemptDiscordWebhook } from '@/server/discord-delivery';
 
 export async function webhookSession(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -32,37 +32,14 @@ export async function deliverWebhook(
     subject_id: context.subjectId || null, actor_id: actorId,
   }).select('id').single();
   if (insertError || !log) throw new Error('Unable to record webhook attempt; notification was not sent');
-  let status: 'sent' | 'failed' | 'skipped' = 'failed';
-  let httpStatus: number | null = null;
-  let message: string | null = null;
-  if (skipReason) {
-    status = 'skipped';
-    message = skipReason;
-  } else if (!webhook) {
-    message = 'No Discord webhook configured';
-  } else if (!isDiscordWebhookUrl(webhook)) {
-    message = 'Invalid configured Discord webhook URL';
-  } else {
-    try {
-      const response = await fetch(webhook, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: 'Group Planner', ...payload }),
-      });
-      httpStatus = response.status;
-      if (response.ok) status = 'sent';
-      else message = `Discord rejected the notification (HTTP ${response.status})`;
-    } catch {
-      message = 'Discord delivery failed or timed out; check the channel before retrying';
-    }
-  }
+  const result = await attemptDiscordWebhook(webhook, payload, skipReason);
   const { error: updateError } = await client.from('discord_webhook_logs').update({
-    status, http_status: httpStatus, error: message,
+    status: result.status, http_status: result.httpStatus, error: result.message,
   }).eq('id', log.id);
   if (updateError) {
     console.error('[discord] Unable to update webhook log:', updateError.code);
     throw new Error('Webhook delivery was attempted but its final status could not be recorded; check Discord before retrying');
   }
-  if (status === 'failed') console.error('[discord] Delivery failed:', message);
-  return { success: status !== 'failed', skipped: status === 'skipped', error: message || undefined };
+  if (result.status === 'failed') console.error('[discord] Delivery failed:', result.message);
+  return { success: result.status !== 'failed', skipped: result.status === 'skipped', error: result.message || undefined };
 }

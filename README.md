@@ -577,8 +577,10 @@ Reviews use the signed application account and server time, remain editable
 after review, and do not create memberships. Removed-game settings reject stale
 writes; archived-game and legacy group settings remain editable.
 The v2 panels load authoritative settings, show failures and never retry against
-Supabase or save defaults after a failed read. Webhook delivery/test endpoints
-and administration notification settings are separate remaining migration work.
+Supabase or save defaults after a failed read. Authenticated webhook tests,
+saved event/announcement notifications and admin-only delivery-log reads use
+standalone PostgreSQL when selected; v1 continues to use the legacy path. The
+admin-notification queue worker remains separate from these interactive sends.
 
 Events, announcements and member/guest RSVPs now have standalone PostgreSQL
 paths. Reads and mutations enforce effective permissions, signed ownership and

@@ -257,8 +257,8 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   use the signed reviewer and server time without creating memberships.
   V2 panels show read/write failures without remote retries or default saves.
   Local checks cover credential isolation, saved overrides, malformed input,
-  atomic rollback and removed-game stale saves. Webhook test/delivery endpoints
-  and game webhook configuration remain on the legacy path.
+  atomic rollback and removed-game stale saves. Game webhook configuration
+  remains on the legacy path.
 * Events, announcements and member/guest RSVPs now have standalone PostgreSQL
   paths with effective permissions, scoped ownership and transactional writes.
   A dedicated RSVP-management permission defaults to Admins/Officers and is
@@ -270,7 +270,9 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   Local migrations 010–011 affect only the synthetic validation database.
   The pristine mirror is unchanged; its checker reports unavailable
   current-schema permission parity explicitly rather than migrating it.
-  Discord delivery remains unconverted and no app or workers have been started.
+  Saved event/announcement Discord sends and delivery-log reads now use
+  standalone PostgreSQL when selected. Local tests stub outbound requests; no
+  app or workers have been started.
 * Administrator character transfer now uses signed standalone PostgreSQL
   authorization and the preserved database preview/import transaction. Export
   size/row limits, owner mapping, stale previews, archived-game denial and
@@ -285,7 +287,8 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   skipping and notification audit records are retained. The delivery worker
   now claims from PostgreSQL with five-row `SKIP LOCKED` batches and preserves
   retry/uncertain-delivery behavior. Local worker integration tests stub all
-  network delivery; no cron or worker was started.
+  network delivery. Interactive webhook sends and metadata-only logs also use
+  PostgreSQL in standalone mode; no cron or worker was started.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.
@@ -296,10 +299,10 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
 * Real PostgreSQL integration checks cover new/existing identities, permissions
   and immediate database-session revocation with Supabase credentials absent.
 * **Still blocking app cutover:** remaining Supabase browser/server data paths,
-  application-triggered webhook endpoints, storage/asset migration, realtime
-  subscriptions, other background workers, operational tooling and complete
-  interactive OAuth/feature parity. The local foundation is not a working
-  full-app Supabase replacement yet.
+  game webhook configuration, storage/asset migration, realtime subscriptions,
+  other background workers, operational tooling and complete interactive
+  OAuth/feature parity. The local foundation is not a working full-app Supabase
+  replacement yet.
 
 Wave 1 goal:
 
