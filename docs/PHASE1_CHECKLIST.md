@@ -245,6 +245,9 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
 * Siege event and roster reads, signups, withdrawals and status updates now use
   signed PostgreSQL APIs. Group scope, effective permissions and signup
   character ownership are enforced server-side.
+* Activity summaries, activity logging and inactivity-alert acknowledgement now
+  use signed PostgreSQL APIs. Members can read their own summary; Admins and
+  Officers can read group activity and manage scoped alerts.
 * A forward standalone migration moves loaner cleanup to AFTER DELETE, covering
   character/group cascades and shared loaners in real PostgreSQL tests.
   Ship maintenance is disabled by default and requires explicit enablement plus

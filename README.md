@@ -652,6 +652,11 @@ standalone mode. Event changes require creator ownership or the roster-edit
 permission, and signups are restricted to the signed-in user's characters in
 the same group.
 
+Activity summaries and inactivity alerts also use signed PostgreSQL APIs.
+Members can view their own summaries, while group activity and alert
+acknowledgement are restricted to Admins and Officers. Activity entries and
+character ownership are attributed to the signed-in account.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,
