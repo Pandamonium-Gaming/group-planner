@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { auth } from '@/auth';
 import { roleHasPermission, type GroupRole } from '@/lib/permissions';
+import { getDataBackend } from '@/server/data/backend';
+import { standaloneSettingsRequest } from '@/server/groups/settings-route';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -200,6 +202,7 @@ type SettingsMutationPayload =
     };
 
 export async function GET(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneSettingsRequest(request);
   const supabaseAdmin = getSupabaseAdmin();
   if (!supabaseAdmin) {
     return NextResponse.json({ error: 'Server missing Supabase service credentials' }, { status: 500 });
@@ -313,6 +316,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneSettingsRequest(request, true);
   const supabaseAdmin = getSupabaseAdmin();
   if (!supabaseAdmin) {
     return NextResponse.json({ error: 'Server missing Supabase service credentials' }, { status: 500 });

@@ -3,12 +3,13 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { GAME_DISCORD_COLUMNS, GameId } from '@/lib/discordConfig';
 
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Webhook, Check, AlertCircle, Loader2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { testDiscordWebhook } from '@/lib/discord';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { getClientAuthStack } from '@/lib/authStack';
+import { readGroupSettingsFields } from '@/lib/groupSettings';
 
 interface ClanSettingsProps {
   groupId: string;
@@ -102,7 +103,8 @@ export function ClanSettings({
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string; game?: string } | null>(null);
   const { t } = useLanguage();
-  const canUseV2Api = getClientAuthStack() === 'v2' && typeof fetch === 'function';
+  const canUseV2Api = getClientAuthStack() === 'v2';
+  const [settingsReady, setSettingsReady] = useState(!canUseV2Api);
 
   // Sync state when props change (when group data loads)
   useEffect(() => {
@@ -147,13 +149,18 @@ export function ClanSettings({
       });
     };
 
-    syncFromProps();
-
     async function refreshFromApi() {
       if (!canUseV2Api) {
+        syncFromProps();
         return;
       }
 
+      setSettingsReady(false);
+      setError(null);
+      setSaved(false);
+      setTestResult(null);
+      setGameConfig(previous => Object.fromEntries(Object.keys(previous).map(key =>
+        [key, { webhookUrl: '', eventsWebhookUrl: '', announcementRoleId: '', eventsRoleId: '' }])) as typeof previous);
       try {
         const fields = [
           'aoc_webhook_url',
@@ -172,23 +179,8 @@ export function ClanSettings({
           'ror_events_role_id',
           'wowforever_announcement_role_id',
           'wowforever_events_role_id',
-        ].join(',');
-
-        const response = await fetch(
-          `/api/group/settings?group_id=${encodeURIComponent(groupId)}&view=group_fields&fields=${encodeURIComponent(fields)}`,
-          {
-            method: 'GET',
-            credentials: 'include',
-            cache: 'no-store',
-          }
-        );
-
-        if (!response.ok) {
-          return;
-        }
-
-        const payload = (await response.json()) as { fields?: Record<string, unknown> };
-        const apiFields = payload.fields || {};
+        ];
+        const apiFields = await readGroupSettingsFields(groupId, fields);
 
         if (!isMounted) {
           return;
@@ -226,20 +218,17 @@ export function ClanSettings({
             eventsRoleId: '',
           },
         });
+        setSettingsReady(true);
       } catch (refreshError) {
         console.error('[ClanSettings] Failed to refresh settings from API:', refreshError);
+        if (isMounted) setError(refreshError instanceof Error ? refreshError.message : 'Failed to load settings');
       }
     }
 
     void refreshFromApi();
 
-    const timerId = setTimeout(() => {
-      syncFromProps();
-    }, 0);
-
     return () => {
       isMounted = false;
-      clearTimeout(timerId);
     };
   }, [
     canUseV2Api,
@@ -281,6 +270,7 @@ export function ClanSettings({
   };
 
   const handleSave = async () => {
+    if (!settingsReady) return;
     setSaving(true);
     setError(null);
     setSaved(false);
@@ -335,6 +325,7 @@ export function ClanSettings({
   };
 
   const handleTest = async () => {
+    if (!settingsReady) return;
     const webhookToTest = currentConfig.eventsWebhookUrl || currentConfig.webhookUrl;
     
     if (!webhookToTest.trim()) {
@@ -482,7 +473,7 @@ export function ClanSettings({
        (isValidWebhookUrl(currentConfig.eventsWebhookUrl) || isValidWebhookUrl(currentConfig.webhookUrl)) && (
         <button
           onClick={handleTest}
-          disabled={testing === currentGameId}
+          disabled={testing === currentGameId || !settingsReady}
           className="flex items-center gap-2 px-3 py-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 rounded-lg transition-colors disabled:opacity-50 cursor-pointer border border-purple-500/30 text-sm"
         >
           {testing === currentGameId ? (
@@ -527,7 +518,7 @@ export function ClanSettings({
           <button
             onClick={handleSave}
             disabled={
-              saving ||
+              saving || !settingsReady ||
               !!(currentConfig.webhookUrl && !isValidWebhookUrl(currentConfig.webhookUrl)) ||
               !!(currentConfig.eventsWebhookUrl && !isValidWebhookUrl(currentConfig.eventsWebhookUrl))
             }

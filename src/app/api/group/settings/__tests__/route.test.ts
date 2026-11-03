@@ -1,5 +1,7 @@
 import { POST } from '../route';
 
+jest.mock('@/server/groups/settings-route', () => ({ standaloneSettingsRequest: jest.fn() }));
+
 jest.mock('next/server', () => ({
   NextResponse: {
     json: (body: unknown, init?: ResponseInit) => ({

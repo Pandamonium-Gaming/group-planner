@@ -251,6 +251,14 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   standalone migration checksums. Standalone deletion uses the signed actor,
   archive/name confirmation and last-game protection. Local tests cover scope,
   rollback, retained untagged applications, single audit creation and races.
+* Recruitment, Discord and game-rank settings now use standalone PostgreSQL with
+  field-level effective permissions. Role managers can configure ranks but
+  cannot access webhooks without general settings permission. Application reviews
+  use the signed reviewer and server time without creating memberships.
+  V2 panels show read/write failures without remote retries or default saves.
+  Local checks cover credential isolation, saved overrides, malformed input,
+  atomic rollback and removed-game stale saves. Webhook test/delivery endpoints
+  and administration notification settings are not converted by this milestone.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.

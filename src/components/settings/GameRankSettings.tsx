@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Save, Plus, Trash2, ArrowUp, ArrowDown, Loader2, Check, ListOrdered } from 'lucide-react';
 import { getClientAuthStack } from '@/lib/authStack';
 import { Clan } from '@/lib/types';
 import { supabase } from '@/lib/supabase';
+import { readGroupSettingsFields } from '@/lib/groupSettings';
 import {
   GameRank,
   getConfiguredGameRanks,
@@ -61,7 +62,34 @@ export function GameRankSettings({ groupId, gameSlug, group, onSaved }: GameRank
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canUseV2Api = getClientAuthStack() === 'v2' && typeof fetch === 'function';
+  const canUseV2Api = getClientAuthStack() === 'v2';
+  const [settingsReady, setSettingsReady] = useState(!canUseV2Api);
+
+  useEffect(() => {
+    if (!canUseV2Api) return;
+    let active = true;
+    const load = async () => {
+      setSettingsReady(false);
+      setRanks([]);
+      setEnabled(false);
+      setSaved(false);
+      setError(null);
+      try {
+        const { enabledColumn, customRanksColumn } = getRankColumnNames(gameSlug);
+        const fields = await readGroupSettingsFields(groupId, [enabledColumn, customRanksColumn]);
+        if (!active) return;
+        const settings = { ...group, ...fields };
+        setEnabled(isGameRankEnabled(settings, gameSlug));
+        setRanks(getConfiguredGameRanks(settings, gameSlug).sort((a, b) => b.hierarchy - a.hierarchy));
+        setSettingsReady(true);
+      } catch (err) {
+        console.error('[GameRankSettings] Failed to load settings:', err);
+        if (active) setError(err instanceof Error ? err.message : 'Failed to load settings');
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, [canUseV2Api, groupId, gameSlug, group]);
 
   const moveRank = (index: number, direction: -1 | 1) => {
     const nextIndex = index + direction;
@@ -121,6 +149,7 @@ export function GameRankSettings({ groupId, gameSlug, group, onSaved }: GameRank
   };
 
   const handleSave = async () => {
+    if (!settingsReady) return;
     setSaving(true);
     setSaved(false);
     setError(null);
@@ -269,7 +298,7 @@ export function GameRankSettings({ groupId, gameSlug, group, onSaved }: GameRank
       <button
         type="button"
         onClick={handleSave}
-        disabled={saving}
+        disabled={saving || !settingsReady}
         className="flex items-center gap-2 px-4 py-2 bg-cyan-600 hover:bg-cyan-700 disabled:bg-slate-700 text-white rounded-lg transition-colors disabled:cursor-not-allowed"
       >
         {saving ? (

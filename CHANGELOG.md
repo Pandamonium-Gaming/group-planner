@@ -4,6 +4,7 @@
 
 ### Added
 
+* Added standalone PostgreSQL recruitment, Discord and game-rank settings with effective field-level permissions, validated atomic updates and signed application reviews. The v2 settings panels report API failures without Supabase retries; stale saves cannot restore deleted-game settings.
 * Added standalone PostgreSQL build creation, editing, deletion, copying, likes and threaded comments. Public/private visibility and the original Member/Officer/Admin group-build policy are enforced on every operation; likes and copy counts are transactional.
 * Added standalone PostgreSQL ship overviews, authorized hangar add/remove operations and atomic subscriber tier/perk reconciliation. Missing monthly data rejects subscriber changes without partial saves; standalone ship maintenance is disabled by default and requires explicit enablement plus cron authentication.
 * Added standalone PostgreSQL membership applications, approval and role management, character CRUD, profession ranks and game configuration, with signed-session authorization and transactional main-character/rank updates. Local integration tests cover role overrides, cross-group denial, rollback and concurrent mains; subscriber ship changes remain explicitly unavailable in standalone mode.

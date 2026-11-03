@@ -2,7 +2,7 @@
 import { usePermissions } from '@/hooks/usePermissions';
 import { Skeleton } from '@/components/ui/Skeleton';
 
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Globe, UserPlus, Save, Loader2, Check, ExternalLink, CheckCircle, XCircle } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { RecruitmentApplication } from '@/lib/types';
@@ -28,7 +28,8 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canManageRecruitment = hasPermission('recruitment_manage');
-  const canUseV2Api = getClientAuthStack() === 'v2' && typeof fetch === 'function';
+  const canUseV2Api = getClientAuthStack() === 'v2';
+  const [settingsReady, setSettingsReady] = useState(!canUseV2Api);
 
   // Fetch current settings and applications
   useEffect(() => {
@@ -37,6 +38,17 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
     async function fetchData() {
       if (!isMounted) return;
       setError(null);
+      setSaved(false);
+      if (canUseV2Api) {
+        setSettingsReady(false);
+        setApplications([]);
+        setIsPublic(false);
+        setRecruitmentOpen(false);
+        setApprovalRequired(true);
+        setDefaultRole('trial');
+        setRecruitmentMessage('');
+        setPublicDescription('');
+      }
       try {
         if (canUseV2Api) {
           const response = await fetch(
@@ -66,6 +78,14 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
           };
 
           if (!isMounted) return;
+          const settings = payload.settings;
+          if (!settings || typeof settings !== 'object' || Array.isArray(settings) || !Array.isArray(payload.applications)
+            || [settings.is_public, settings.recruitment_open, settings.approval_required].some(value => value !== null && typeof value !== 'boolean')
+            || ![null, 'trial', 'member'].includes(settings.default_role ?? null)
+            || !Object.hasOwn(settings, 'default_role')
+            || [settings.recruitment_message, settings.public_description].some(value => value !== null && typeof value !== 'string')) {
+            throw new Error('Invalid recruitment settings response');
+          }
 
           if (payload.settings) {
             setIsPublic(payload.settings.is_public || false);
@@ -77,6 +97,7 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
           }
 
           setApplications(payload.applications || []);
+          setSettingsReady(true);
         } else {
           const { data: clanData, error: clanError } = await supabase
             .from('groups')
@@ -124,6 +145,10 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
     }
 
     if (groupId) {
+      if (canUseV2Api) {
+        void fetchData();
+        return () => { isMounted = false; };
+      }
       const timerId = setTimeout(() => {
         void fetchData();
       }, 0);
@@ -140,6 +165,7 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
   }, [groupId, canUseV2Api, t]);
 
   const handleSave = async () => {
+    if (!settingsReady) return;
     if (!canManageRecruitment) {
       setError(t('recruitment.noPermission') || 'You do not have permission to manage recruitment settings.');
       return;
@@ -204,6 +230,7 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
   };
 
   const handleApplicationAction = async (appId: string, action: 'accepted' | 'rejected') => {
+    if (!settingsReady) return;
     if (!canManageRecruitment) {
       return;
     }
@@ -447,7 +474,7 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
           ) : (
             <button
               onClick={handleSave}
-              disabled={saving || !canManageRecruitment}
+              disabled={saving || !canManageRecruitment || !settingsReady}
               className="flex items-center gap-2 px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {saving ? (
@@ -500,7 +527,7 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
                   <div className="flex gap-2">
                     <button
                       onClick={() => canManageRecruitment && handleApplicationAction(app.id, 'accepted')}
-                      disabled={!canManageRecruitment}
+                      disabled={!canManageRecruitment || !settingsReady}
                       className="p-2 text-green-400 hover:bg-green-500/20 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       title={t('common.accept') || 'Accept'}
                       aria-label={t('common.accept') || 'Accept'}
@@ -509,7 +536,7 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
                     </button>
                     <button
                       onClick={() => canManageRecruitment && handleApplicationAction(app.id, 'rejected')}
-                      disabled={!canManageRecruitment}
+                      disabled={!canManageRecruitment || !settingsReady}
                       className="p-2 text-red-400 hover:bg-red-500/20 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       title={t('common.reject') || 'Reject'}
                       aria-label={t('common.reject') || 'Reject'}
@@ -526,4 +553,3 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
     </div>
   );
 }
-

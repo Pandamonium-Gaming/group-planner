@@ -26,6 +26,7 @@ async function run() {
       resolve(root, 'scripts', '__tests__', 'standalone-ships.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-builds.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-games.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'standalone-settings.test.mts'),
       resolve(root, 'scripts', '__tests__', 'delete-group-game-migration.test.mts'),
       resolve(root, 'scripts', '__tests__', 'loaner-trigger-migration.test.mts'),
       resolve(root, 'scripts', '__tests__', 'validate-game-writes-migration.test.mts')],

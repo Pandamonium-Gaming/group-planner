@@ -562,6 +562,23 @@ guards reject stale writes for removed games, including writes racing deletion.
 The v2 hooks do not retry failed operations against Supabase.
 Pending applicants can read their own status without private roster access.
 
+Recruitment, Discord and game-rank settings now use standalone PostgreSQL.
+Effective `recruitment_manage` controls recruitment fields (including visibility
+and WoW fields) and application reviews; `settings_edit_roles` controls game
+rank configuration; `settings_edit` controls Discord webhooks and notification
+switches. Role managers no longer gain webhook access through this endpoint.
+Only explicitly requested, authorized fields are selected. Mixed-field updates
+are atomic; unknown fields, invalid flags, untrusted webhook URLs, malformed
+Discord role IDs and invalid/duplicate ranks are rejected. Text is limited to
+10,000 characters, webhook URLs to 2,048 characters and custom ranks to 100
+unique IDs/hierarchy levels with names/IDs up to 100 characters.
+Reviews use the signed application account and server time, remain editable
+after review, and do not create memberships. Removed-game settings reject stale
+writes; archived-game and legacy group settings remain editable.
+The v2 panels load authoritative settings, show failures and never retry against
+Supabase or save defaults after a failed read. Webhook delivery/test endpoints
+and administration notification settings are separate remaining migration work.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,
