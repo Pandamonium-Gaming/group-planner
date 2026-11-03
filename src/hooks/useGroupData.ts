@@ -61,7 +61,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
   const [characters, setCharacters] = useState<CharacterWithProfessions[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const canUseV2Api = getClientAuthStack() === 'v2' && typeof fetch === 'function';
+  const canUseV2Api = getClientAuthStack() === 'v2';
 
   const callMembersApi = useCallback(
     async <T>(body: Record<string, unknown>, defaultError: string): Promise<T> => {
@@ -85,7 +85,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
   );
 
   const resolveCurrentUserId = useCallback(async (): Promise<string | null> => {
-    if (getClientAuthStack() === 'v2' && typeof fetch === 'function') {
+    if (getClientAuthStack() === 'v2') {
       try {
         const response = await fetch('/api/auth/session', {
           method: 'GET',
@@ -123,25 +123,6 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
   }, []);
 
   const resolveCurrentGroupRole = useCallback(async (groupId: string, currentUserId: string): Promise<GroupRole> => {
-    if (getClientAuthStack() === 'v2' && typeof fetch === 'function') {
-      try {
-        const response = await fetch(`/api/groups/${encodeURIComponent(groupId)}/permissions`, {
-          method: 'GET',
-          credentials: 'include',
-          cache: 'no-store',
-        });
-
-        if (response.ok) {
-          const payload = (await response.json()) as { role?: GroupRole };
-          return (payload.role || 'member') as GroupRole;
-        }
-      } catch (err) {
-        console.error('[useGroupData] Failed to resolve v2 group role via API:', err);
-      }
-
-      return 'member';
-    }
-
     const { data: membershipData } = await supabase
       .from('group_members')
       .select('role')
@@ -166,7 +147,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
   // Fetch clan (no longer auto-creates - that's handled by UI)
   const fetchClan = useCallback(async (): Promise<Clan | null> => {
     try {
-      if (getClientAuthStack() === 'v2' && typeof fetch === 'function') {
+      if (getClientAuthStack() === 'v2') {
         const response = await fetch(`/api/groups/by-slug?slug=${encodeURIComponent(groupSlug)}`, {
           method: 'GET',
           credentials: 'include',
@@ -216,38 +197,28 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
       let charactersData: CharacterWithProfessions[] = [];
 
       if (canUseV2Api) {
-        try {
-          const response = await fetch(
-            `/api/group/members?group_id=${encodeURIComponent(groupData.id)}&game_slug=${encodeURIComponent(gameSlug || 'aoc')}`,
-            {
-              method: 'GET',
-              credentials: 'include',
-              cache: 'no-store',
-            }
-          );
-
-          if (response.ok) {
-            const payload = (await response.json()) as { members?: CharacterWithProfessions[] };
-            charactersData = payload.members || [];
-          } else {
-            throw new Error(`Failed to load members (${response.status})`);
+        const response = await fetch(
+          `/api/group/members?group_id=${encodeURIComponent(groupData.id)}&game_slug=${encodeURIComponent(gameSlug || 'aoc')}`,
+          {
+            method: 'GET',
+            credentials: 'include',
+            cache: 'no-store',
           }
-        } catch (apiError) {
-          console.error('[useGroupData] Falling back to direct Supabase member query:', apiError);
-          const { data, error: charactersError } = await supabase
-            .from('members')
-            .select(`
-              *,
-              member_professions (*),
-              owner:users!members_user_id_fkey(display_name, discord_username)
-            `)
-            .eq('group_id', groupData.id)
-            .eq('game_slug', gameSlug || 'aoc')
-            .order('is_main', { ascending: false })
-            .order('name');
+        );
 
-          if (charactersError) throw charactersError;
-          charactersData = (data || []) as CharacterWithProfessions[];
+        if (response.ok) {
+          const payload = (await response.json()) as { members?: CharacterWithProfessions[] };
+          charactersData = payload.members || [];
+        } else if (response.status === 403) {
+          const ownResponse = await fetch(`/api/group/members?group_id=${encodeURIComponent(groupData.id)}&view=self`, {
+            credentials: 'include', cache: 'no-store',
+          });
+          if (!ownResponse.ok) throw new Error(`Failed to load your membership (${ownResponse.status})`);
+          const own = await ownResponse.json() as { membership: { role: string } | null };
+          if (own.membership && own.membership.role !== 'pending') throw new Error('Failed to load members (403)');
+          charactersData = [];
+        } else {
+          throw new Error(`Failed to load members (${response.status})`);
         }
       } else {
         // Fetch characters with their professions
@@ -287,7 +258,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
     } finally {
       setLoading(false);
     }
-  }, [canUseV2Api, fetchClan]);
+  }, [canUseV2Api, fetchClan, gameSlug]);
 
   // Initial fetch
   useEffect(() => {
@@ -300,7 +271,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
 
   // Add character with full data
   const addCharacter = async (data: CharacterData) => {
-    if (!group) return;
+    if (!group) throw new Error('Group not found');
 
     const currentUserId = await resolveCurrentUserId();
     const targetGameSlug = gameSlug || 'aoc';
@@ -329,8 +300,10 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
           insertedData = [{ id: payload.character.id }];
         }
       } catch (apiError) {
-        console.error('[useGroupData] Falling back to direct Supabase create character:', apiError);
+        console.error('[useGroupData] Character API creation failed:', apiError);
+        throw apiError;
       }
+      if (!insertedData) throw new Error('Character API did not return the saved character');
     }
 
     if (!insertedData) {
@@ -386,7 +359,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
             );
             syncedViaApi = true;
           } catch (apiError) {
-            console.error('[useGroupData] Falling back to direct Supabase subscriber sync on create:', apiError);
+            throw apiError;
           }
         }
 
@@ -403,6 +376,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
         }
       } catch (err) {
         console.error('Error syncing subscriber ships for new character:', err);
+        if (canUseV2Api) throw err;
         // Don't throw - character was created successfully
       }
     }
@@ -478,10 +452,10 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
       throw new Error('Group not found');
     }
 
-    const userRole = await resolveCurrentGroupRole(group.id, currentUserId);
+    const userRole = canUseV2Api ? null : await resolveCurrentGroupRole(group.id, currentUserId);
 
     // Check if user can edit this character
-    if (!canEditCharacter(userRole, character.user_id, currentUserId)) {
+    if (userRole && !canEditCharacter(userRole, character.user_id, currentUserId)) {
       // If officer trying to edit another user's character, check that target user is a member
       if (getClientAuthStack() !== 'v2' && userRole === 'officer' && character.user_id !== currentUserId) {
         const { data: targetMembership } = await supabase
@@ -500,7 +474,6 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
         throw new Error('You do not have permission to edit this character');
       }
     }
-
     // If setting as main, first unmark any other main characters for the target user
     if (data.is_main === true && !canUseV2Api) {
       const targetUserId = (data as any).user_id ?? character.user_id;
@@ -533,33 +506,6 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
     const memberData = buildMemberUpdate(effectiveGame === 'wowforever'
       ? resetChangedWowProfessionRanks(updateData, character) : updateData, effectiveGame);
 
-    if (Object.prototype.hasOwnProperty.call(updateData, 'rank') && group?.id && getClientAuthStack() === 'v2') {
-      const normalizedRank = typeof updateData.rank === 'string' && updateData.rank.trim().length > 0
-        ? updateData.rank.trim()
-        : null;
-
-      const response = await fetch('/api/group/members', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          action: 'update_character_rank',
-          group_id: group.id,
-          character_id: id,
-          rank: normalizedRank,
-        }),
-      });
-
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-        throw new Error(payload.details || payload.error || `Failed to update character rank (${response.status})`);
-      }
-
-      delete (memberData as Record<string, unknown>).rank;
-    }
-
     if (Object.keys(memberData).length === 0) {
       await fetchData();
       return;
@@ -581,7 +527,8 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
           );
           updatedViaApi = true;
         } catch (apiError) {
-          console.error('[useGroupData] Falling back to direct Supabase character update:', apiError);
+          console.error('[useGroupData] Character API update failed:', apiError);
+          throw apiError;
         }
       }
 
@@ -668,7 +615,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
               );
               syncedViaApi = true;
             } catch (apiError) {
-              console.error('[useGroupData] Falling back to direct Supabase subscriber tier sync:', apiError);
+              throw apiError;
             }
           }
 
@@ -689,6 +636,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
           }
         } catch (err) {
           console.error('Error syncing subscriber ships:', err);
+          if (canUseV2Api) throw err;
           // Don't throw - let the update succeed even if ship sync fails
         }
       } else if (!newTier && oldTier) {
@@ -709,7 +657,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
               );
               syncedViaApi = true;
             } catch (apiError) {
-              console.error('[useGroupData] Falling back to direct Supabase subscriber tier removal:', apiError);
+              throw apiError;
             }
           }
 
@@ -728,6 +676,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
           }
         } catch (err) {
           console.error('Error removing subscriber ships:', err);
+          if (canUseV2Api) throw err;
           // Don't throw - let the update succeed
         }
       }
@@ -755,10 +704,10 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
       throw new Error('Group not found');
     }
 
-    const userRole = await resolveCurrentGroupRole(group.id, currentUserId);
+    const userRole = canUseV2Api ? null : await resolveCurrentGroupRole(group.id, currentUserId);
 
     // Check if user can delete this character
-    if (!canDeleteCharacter(userRole, character.user_id, currentUserId)) {
+    if (userRole && !canDeleteCharacter(userRole, character.user_id, currentUserId)) {
       // If officer trying to delete another user's character, check that target user is a member
       if (getClientAuthStack() !== 'v2' && userRole === 'officer' && character.user_id !== currentUserId) {
         const { data: targetMembership } = await supabase
@@ -777,7 +726,6 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
         throw new Error('You do not have permission to delete this character');
       }
     }
-
     let deletedViaApi = false;
     if (canUseV2Api) {
       try {
@@ -791,7 +739,8 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
         );
         deletedViaApi = true;
       } catch (apiError) {
-        console.error('[useGroupData] Falling back to direct Supabase character delete:', apiError);
+        console.error('[useGroupData] Character API deletion failed:', apiError);
+        throw apiError;
       }
     }
 
@@ -819,6 +768,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
     level: number = 1,
     quality: number = 0
   ) => {
+    if (canUseV2Api && !group) throw new Error('Group not found');
     // Optimistic update - update local state immediately
     setCharacters((prevCharacters) =>
       prevCharacters.map((character) => {
@@ -879,7 +829,8 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
           );
           persistedViaApi = true;
         } catch (apiError) {
-          console.error('[useGroupData] Falling back to direct Supabase profession update:', apiError);
+          console.error('[useGroupData] Profession API update failed:', apiError);
+          throw apiError;
         }
       }
 
@@ -913,9 +864,10 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
       }
     } catch (err) {
       console.error('Error setting profession rank:', err);
-      setError(err instanceof Error ? err.message : 'Failed to update profession');
+      if (!canUseV2Api) setError(err instanceof Error ? err.message : 'Failed to update profession');
       // Revert on error by refetching
       await fetchData();
+      if (canUseV2Api) throw err;
     }
   };
 

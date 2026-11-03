@@ -1,4 +1,8 @@
-import { POST } from '../route';
+import { NextRequest } from 'next/server';
+import { GET, POST } from '../route';
+jest.mock('@/server/groups/member-route', () => ({
+  getStandaloneMembers: jest.fn(), postStandaloneMember: jest.fn(),
+}));
 
 jest.mock('next/server', () => ({
   NextResponse: {
@@ -29,6 +33,8 @@ type GroupMemberRow = {
   id?: string;
   role: 'admin' | 'officer' | 'member' | 'trial' | 'pending';
   user_id: string;
+  is_creator?: boolean;
+  approved_at?: string | null;
 };
 
 type CharacterRow = {
@@ -47,12 +53,14 @@ type MockState = {
   selectMembershipQueue: GroupMemberRow[];
   selectCharacterQueue: CharacterRow[];
   updates: UpdateRecord[];
+  inserts: Record<string, unknown>[];
 };
 
 const mockState: MockState = {
   selectMembershipQueue: [],
   selectCharacterQueue: [],
   updates: [],
+  inserts: [],
 };
 
 function createGroupMembersSelectQuery() {
@@ -100,6 +108,10 @@ function createMockAdminClient() {
       if (table === 'group_members') {
         return {
           select: jest.fn(() => createGroupMembersSelectQuery()),
+          insert: jest.fn(async (payload: Record<string, unknown>) => {
+            mockState.inserts.push(payload);
+            return { error: null };
+          }),
           update: jest.fn((payload: Record<string, unknown>) => {
             const record: UpdateRecord = {
               table: 'group_members',
@@ -109,6 +121,16 @@ function createMockAdminClient() {
             mockState.updates.push(record);
             return createUpdateChain(record);
           }),
+        };
+      }
+
+      if (table === 'groups') {
+        return {
+          select: jest.fn(() => ({
+            eq: jest.fn(() => ({
+              maybeSingle: async () => ({ data: { default_role: 'trial', approval_required: true }, error: null }),
+            })),
+          })),
         };
       }
 
@@ -152,6 +174,7 @@ describe('POST /api/group/members', () => {
     mockState.selectMembershipQueue = [];
     mockState.selectCharacterQueue = [];
     mockState.updates = [];
+    mockState.inserts = [];
 
     auth.mockResolvedValue({
       user: {
@@ -160,6 +183,30 @@ describe('POST /api/group/members', () => {
     });
 
     createClient.mockImplementation(() => createMockAdminClient());
+  });
+
+  it('lets transitional v2 applicants read their own pending status without roster access', async () => {
+    mockState.selectMembershipQueue = [{ role: 'pending', user_id: 'actor-user-id', is_creator: false, approved_at: null }];
+    const response = await GET({ url: 'http://localhost/api/group/members?group_id=group-1&view=self' } as NextRequest);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ membership: { role: 'pending', is_creator: false, approved_at: null } });
+  });
+
+  it('applies under transitional v2 with the signed identity and group default, not request-supplied identity/role', async () => {
+    const response = await POST(makeRequest({ action: 'apply', group_id: 'group-1', user_id: 'spoofed-user', role: 'admin' }) as NextRequest);
+    expect(response.status).toBe(200);
+    expect(mockState.inserts).toEqual([{ group_id: 'group-1', user_id: 'actor-user-id', role: 'pending', approved_at: null }]);
+  });
+
+  it('synchronizes modal rank changes through the transitional character update contract', async () => {
+    mockState.selectMembershipQueue = [{ role: 'admin', user_id: 'actor-user-id' }];
+    mockState.selectCharacterQueue = [{ id: 'character-1', user_id: 'actor-user-id', group_id: 'group-1' }];
+    const response = await POST(makeRequest({ action: 'update_character', group_id: 'group-1',
+      character_id: 'character-1', changes: { name: 'Updated', rank: 'Veteran' } }) as NextRequest);
+    expect(response.status).toBe(200);
+    expect(mockState.updates.map(record => record.payload)).toEqual([
+      { name: 'Updated', rank: 'Veteran' }, { guild_rank: 'Veteran' },
+    ]);
   });
 
   it('updates by resolved target membership id for update_user_rank action', async () => {

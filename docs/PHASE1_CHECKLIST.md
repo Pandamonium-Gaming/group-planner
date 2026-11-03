@@ -224,6 +224,14 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
 * Standalone profile updates, safe group discovery and permission identity
   resolution no longer require or fall back to Supabase credentials. Route and
   real PostgreSQL regression checks cover these services.
+* Membership applications/approval, self/roster reads, character/profession
+  CRUD and game configuration now have standalone PostgreSQL paths. Transactions
+  enforce role overrides and group/owner scope, preserve a single main per
+  account/game, synchronize ranks and identify audit actors. Local synthetic
+  tests cover denials, concurrent writes and real database rollback.
+* The v2 core hooks no longer fall back to remote Supabase after API failures.
+  Standalone subscriber ship synchronization remains explicitly gated with
+  HTTP 501; full browser/OAuth testing has not started.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.

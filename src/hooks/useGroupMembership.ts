@@ -201,15 +201,28 @@ export function useGroupMembership(groupId: string | null, userId: string | null
 
   const refresh = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       if (getClientAuthStack() === 'v2') {
-        const apiMembers = await fetchMembersViaApi(true).catch(async (error) => {
-          const message = error instanceof Error ? error.message : String(error);
-          if (message.includes('403')) {
-            return await fetchMembersViaApi(false);
-          }
-          throw error;
+        if (!groupId || !userId) {
+          setMembership(null);
+          setMembers([]);
+          setPendingMembers([]);
+          return;
+        }
+        const response = await fetch(`/api/group/members?group_id=${encodeURIComponent(groupId)}&view=self`, {
+          credentials: 'include', cache: 'no-store',
         });
+        if (!response.ok) throw new Error(`Failed to load your membership (${response.status})`);
+        const payload = await response.json() as { membership: { role: UserRole; is_creator: boolean; approved_at: string | null } | null };
+        const own = payload.membership;
+        setMembership(own ? { role: own.role, isCreator: own.is_creator, isApproved: own.role !== 'pending' } : null);
+        if (!own || own.role === 'pending') {
+          setMembers([]);
+          setPendingMembers([]);
+          return;
+        }
+        const apiMembers = await fetchMembersViaApi(own.role === 'admin' || own.role === 'officer');
 
         if (!apiMembers) {
           setMembership(null);
@@ -229,7 +242,7 @@ export function useGroupMembership(groupId: string | null, userId: string | null
     } finally {
       setLoading(false);
     }
-  }, [applyMemberLists, fetchMembership, fetchMembers, fetchMembersViaApi]);
+  }, [applyMemberLists, fetchMembership, fetchMembers, fetchMembersViaApi, groupId, userId]);
 
   useEffect(() => {
     const timerId = setTimeout(() => {
@@ -241,6 +254,18 @@ export function useGroupMembership(groupId: string | null, userId: string | null
 
   const apply = async () => {
     if (!groupId || !userId) throw new Error('Not authenticated');
+    if (getClientAuthStack() === 'v2') {
+      const response = await fetch('/api/group/members', {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'apply', group_id: groupId }),
+      });
+      if (!response.ok) {
+        const payload = await response.json() as { error?: string };
+        throw new Error(payload.error || `Failed to apply (${response.status})`);
+      }
+      await refresh();
+      return;
+    }
     await applyToGroup(groupId, userId);
     await refresh();
   };

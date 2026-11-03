@@ -543,8 +543,23 @@ paths, storage migration and interactive OAuth validation have passed.
 The standalone profile GET/PATCH, public group listing, signed-in group lookup
 and permission endpoint now use PostgreSQL services. Profile writes target only
 the signed session's application account; group discovery excludes webhook
-credentials. These endpoints are not evidence that the remaining group/member,
-character or feature routes have been converted.
+credentials.
+
+The member API now supports standalone self/roster reads, applications,
+approval/removal, role/rank changes and character/profession CRUD. Mutations
+enforce effective role overrides, ownership, officer hierarchy and group/game
+scope in the database transaction. Main-character replacement and character/member
+rank updates are atomic; imported audit triggers receive the signed actor.
+Game configuration reads and administrator add/remove/archive operations also
+use PostgreSQL. The v2 hooks do not retry failed operations against Supabase.
+Pending applicants can read their own status without private roster access.
+
+These paths are exercised in the disposable validation database, never in the
+pristine production mirror. Star Citizen subscriber fields and ship
+synchronization explicitly return HTTP 501 in standalone mode until their
+atomic migration is implemented; they are not silently ignored or sent remotely.
+Other feature routes, browser consumers, storage, realtime and workers still
+need conversion. Do not start the full app with copied production data yet.
 
 Stop just this rehearsal without deleting its data:
 

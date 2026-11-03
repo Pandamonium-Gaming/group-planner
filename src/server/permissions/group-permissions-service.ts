@@ -11,6 +11,7 @@ import { createClient } from '@supabase/supabase-js';
 import { DEFAULT_ROLE_PERMISSIONS, getRoleHierarchy, PERMISSIONS } from '@/lib/permissions';
 import { getDataBackend } from '@/server/data/backend';
 import { getPrisma } from '@/server/data/prisma';
+import type { Prisma } from '@prisma/client';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -64,14 +65,15 @@ function applyOverrides(
 
 export async function getGroupPermissionsSnapshot(
   groupId: string,
-  userIds: string[]
+  userIds: string[],
+  transaction?: Prisma.TransactionClient,
 ): Promise<GroupPermissionsSnapshot | null> {
   if (!groupId || userIds.length === 0) {
     return null;
   }
 
   if (getDataBackend() === 'postgres') {
-    const database = getPrisma();
+    const database = transaction ?? getPrisma();
     const memberships = await database.group_members.findMany({
       where: { group_id: groupId, user_id: { in: userIds } }, select: { role: true, user_id: true },
     });

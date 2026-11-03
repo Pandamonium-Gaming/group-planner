@@ -5,6 +5,8 @@ import type { GroupRole } from '@/lib/permissions';
 import { getCurrentMonthKey, getSubscriberShips } from '@/games/starcitizen/config/subscriber-ships';
 import { removeSubscriberShips, syncSubscriberShips, updateSubscriberTier, type SubscriberTier } from '@/lib/subscriberShips';
 import { getWowForeverFaction, isValidWowForeverSelection, resetChangedWowProfessionRanks } from '@/games/wowforever/config';
+import { getDataBackend } from '@/server/data/backend';
+import { getStandaloneMembers, postStandaloneMember } from '@/server/groups/member-route';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -22,6 +24,9 @@ type RequestUserContext = {
 };
 
 type MemberMutationPayload = {
+  action: 'apply';
+  group_id: string;
+} | {
   action: 'update_rank';
   group_id: string;
   membership_id: string;
@@ -235,6 +240,7 @@ async function requireGroupMembership(
 }
 
 export async function GET(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return getStandaloneMembers(request);
   const { searchParams } = new URL(request.url);
   const groupId = searchParams.get('group_id');
   const gameSlug = searchParams.get('game_slug') || 'aoc';
@@ -259,7 +265,7 @@ export async function GET(request: NextRequest) {
 
   const { data: membership, error: membershipError } = await supabaseAdmin
     .from('group_members')
-    .select('role')
+    .select('role, is_creator, approved_at')
     .eq('group_id', groupId)
     .eq('user_id', userId)
     .maybeSingle();
@@ -267,6 +273,8 @@ export async function GET(request: NextRequest) {
   if (membershipError) {
     return NextResponse.json({ error: 'Failed to verify membership', details: membershipError.message }, { status: 500 });
   }
+
+  if (view === 'self') return NextResponse.json({ membership });
 
   if (!membership || membership.role === 'pending') {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -327,6 +335,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return postStandaloneMember(request);
   const supabaseAdmin = getSupabaseAdmin();
   if (!supabaseAdmin) {
     return NextResponse.json({ error: 'Server missing Supabase service credentials' }, { status: 500 });
@@ -336,6 +345,7 @@ export async function POST(request: NextRequest) {
     const payload = (await request.json()) as MemberMutationPayload;
 
     if (
+      payload.action !== 'apply' &&
       payload.action !== 'update_rank' &&
       payload.action !== 'update_user_rank' &&
       payload.action !== 'update_character_rank' &&
@@ -387,6 +397,28 @@ export async function POST(request: NextRequest) {
     const userContext = await resolveRequestUserContext(request, supabaseAdmin);
     if (userContext.candidateUserIds.length === 0) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (payload.action === 'apply') {
+      const userId = userContext.candidateUserIds[0];
+      const { data: existing, error: existingError } = await supabaseAdmin.from('group_members')
+        .select('id').eq('group_id', payload.group_id).eq('user_id', userId).maybeSingle();
+      if (existingError) throw new Error(`Failed to check membership: ${existingError.message}`);
+      if (existing) return NextResponse.json({ success: true });
+      const { data: group, error: groupError } = await supabaseAdmin.from('groups')
+        .select('approval_required, default_role').eq('id', payload.group_id).maybeSingle();
+      if (groupError) throw new Error(`Failed to load group: ${groupError.message}`);
+      if (!group) return NextResponse.json({ error: 'Group not found' }, { status: 404 });
+      if (!['member', 'trial'].includes(group.default_role)) {
+        return NextResponse.json({ error: 'Invalid group default role' }, { status: 409 });
+      }
+      const { error } = await supabaseAdmin.from('group_members').insert({
+        group_id: payload.group_id, user_id: userId,
+        role: group.approval_required ? 'pending' : group.default_role,
+        approved_at: group.approval_required ? null : new Date().toISOString(),
+      });
+      if (error) throw new Error(`Failed to apply: ${error.message}`);
+      return NextResponse.json({ success: true });
     }
 
     const actorMembership = await requireGroupMembership(
@@ -640,6 +672,12 @@ export async function POST(request: NextRequest) {
         }
       }
       const updatePayload = buildMemberPayload(changes, effectiveGame);
+      if (Object.prototype.hasOwnProperty.call(changes, 'rank')) {
+        if (actorMembership.role !== 'admin' && actorMembership.role !== 'officer') {
+          return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+        }
+        updatePayload.rank = typeof changes.rank === 'string' && changes.rank.trim() ? changes.rank.trim() : null;
+      }
 
       if (!targetCharacter.user_id && actorMembership.user_id) {
         updatePayload.user_id = actorMembership.user_id;
@@ -667,6 +705,15 @@ export async function POST(request: NextRequest) {
 
       if (updateError) {
         return NextResponse.json({ error: 'Failed to update character', details: updateError.message }, { status: 500 });
+      }
+
+      const ownerId = updatePayload.user_id === undefined ? targetCharacter.user_id : updatePayload.user_id;
+      if (Object.prototype.hasOwnProperty.call(changes, 'rank') && ownerId) {
+        const { error: rankError } = await supabaseAdmin.from('group_members')
+          .update({ guild_rank: updatePayload.rank }).eq('group_id', payload.group_id).eq('user_id', ownerId);
+        if (rankError) {
+          return NextResponse.json({ error: 'Failed to sync member rank', details: rankError.message }, { status: 500 });
+        }
       }
 
       return NextResponse.json({ success: true });

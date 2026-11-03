@@ -4,6 +4,7 @@
 
 ### Added
 
+* Added standalone PostgreSQL membership applications, approval and role management, character CRUD, profession ranks and game configuration, with signed-session authorization and transactional main-character/rank updates. Local integration tests cover role overrides, cross-group denial, rollback and concurrent mains; subscriber ship changes remain explicitly unavailable in standalone mode.
 * Added an explicitly selected, read-only production application-data snapshot for isolated local PostgreSQL testing, with exact content validation and a recorded removal of the Supabase auth user foreign key. Production login credentials and sessions are not copied.
 * Added a local-only standalone PostgreSQL rehearsal with read-only development export, separate restore, and exact table/content validation; introduced a Prisma baseline preserving application IDs and an isolated Auth.js schema. Full Supabase runtime removal remains in progress.
 * Added per-category administration notification switches and a separate site-administrator notification page with private webhook, role and history controls. Migration 017 preserves enabled defaults and skips queued unsent alerts when disabled; site access requires a server-configured Discord identity allowlist.
@@ -43,6 +44,7 @@
 
 ### Changed
 
+* Removed direct Supabase fallbacks from v2 character operations, membership applications and game configuration. Pending applicants can check their own status without requesting private rosters, and character-save errors remain local to the operation instead of replacing the group page.
 * Routed standalone profile updates, group discovery and permission identity checks through local PostgreSQL services without Supabase fallbacks; group discovery returns an explicit credential-free field set. Carried migration 018 into the standalone migration history.
 * Made Discord administration alerts readable with account names, friendly change labels, distinct colours and links to the relevant settings tabs. Group Settings now has linked tabs; migration 016 adds optional per-type group role mentions, with site-wide mentions configured separately through server environment settings.
 * Updated application and development dependencies while keeping TypeScript on the compatible 6.0 release line and ESLint on version 9 for lint plugin compatibility.
