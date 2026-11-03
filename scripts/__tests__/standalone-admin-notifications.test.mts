@@ -11,6 +11,7 @@ import {
   saveStandaloneSiteAdminPreferences,
   saveStandaloneSiteAdminWebhook,
 } from '../../src/server/admin-discord-settings.ts';
+import { processStandaloneAdminNotifications } from '../../src/server/admin-discord.ts';
 import { MemberRequestError } from '../../src/server/groups/member-request.ts';
 
 const connectionString = process.env.GP_STANDALONE_TEST_DATABASE_URL;
@@ -101,6 +102,101 @@ test('standalone admin notification settings use signed PostgreSQL authorization
       (error: unknown) => error instanceof MemberRequestError && error.status === 400);
     await assert.rejects(saveStandaloneSiteAdminWebhook(adminId, 'https://example.com/hook'),
       (error: unknown) => error instanceof MemberRequestError && error.status === 400);
+
+    const now = Date.now();
+    const retryId = randomUUID();
+    const disabledId = randomUUID();
+    const successId = randomUUID();
+    const additionalId = randomUUID();
+    const finalId = randomUUID();
+    const sixthId = randomUUID();
+    const interruptedId = randomUUID();
+    const createdAt = new Date('2000-01-01T00:00:00.000Z');
+    await database.admin_discord_notifications.createMany({ data: [
+      { id: retryId, group_id: groupId, group_name: 'Local notifications', kind: 'webhook_changed', destination: 'group',
+        destination_id: config.destination_id, changes: {}, created_at: createdAt },
+      { id: disabledId, group_id: groupId, group_name: 'Local notifications', kind: 'member_joined', destination: 'group',
+        destination_id: config.destination_id, changes: {}, created_at: new Date(createdAt.getTime() + 1) },
+      { id: successId, group_id: groupId, group_name: 'Local notifications', kind: 'webhook_changed', destination: 'group',
+        destination_id: config.destination_id, changes: {}, created_at: new Date(createdAt.getTime() + 2) },
+      { id: additionalId, group_id: groupId, group_name: 'Local notifications', kind: 'webhook_changed', destination: 'group',
+        destination_id: config.destination_id, changes: {}, created_at: new Date(createdAt.getTime() + 3) },
+      { id: finalId, group_id: groupId, group_name: 'Local notifications', kind: 'webhook_changed', destination: 'group',
+        destination_id: config.destination_id, changes: {}, created_at: new Date(createdAt.getTime() + 4) },
+      { id: sixthId, group_id: groupId, group_name: 'Local notifications', kind: 'webhook_changed', destination: 'group',
+        destination_id: config.destination_id, changes: {}, created_at: new Date(createdAt.getTime() + 6) },
+      { id: interruptedId, group_id: groupId, group_name: 'Local notifications', kind: 'webhook_changed', destination: 'group',
+        destination_id: config.destination_id, changes: {}, status: 'processing', claimed_at: new Date(now - 10 * 60 * 1000),
+        created_at: new Date(createdAt.getTime() + 5) },
+    ] });
+    await database.admin_discord_notifications.update({ where: { id: disabledId }, data: { status: 'pending' } });
+    const originalFetch = globalThis.fetch;
+    const deliveryCalls: string[] = [];
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        deliveryCalls.push(String(input));
+        return { ok: false, status: 429, headers: new Headers({ 'retry-after': '60' }) } as Response;
+      }) as typeof fetch;
+      assert.deepEqual(await processStandaloneAdminNotifications(), { processed: 5, sent: 0 });
+      assert.equal(deliveryCalls.length, 4);
+      assert.deepEqual(new Set(deliveryCalls), new Set([groupWebhook]));
+      const afterRateLimit = await database.admin_discord_notifications.findMany({
+        where: { id: { in: [retryId, disabledId, successId, additionalId, finalId, sixthId, interruptedId] } }, orderBy: { id: 'asc' },
+      });
+      for (const id of [retryId, successId, additionalId, finalId]) {
+        const retry = afterRateLimit.find(row => row.id === id)!;
+        assert.equal(retry.status, 'pending');
+        assert.equal(retry.attempts, 1);
+        assert.ok(retry.available_at.getTime() > Date.now());
+      }
+      assert.equal(afterRateLimit.find(row => row.id === disabledId)?.status, 'skipped');
+      assert.equal(afterRateLimit.find(row => row.id === sixthId)?.status, 'pending');
+      assert.equal(afterRateLimit.find(row => row.id === sixthId)?.attempts, 0);
+      assert.equal(afterRateLimit.find(row => row.id === interruptedId)?.status, 'uncertain');
+      assert.match(afterRateLimit.find(row => row.id === interruptedId)?.error ?? '', /Check Discord before retrying/);
+
+      await database.admin_discord_notifications.update({ where: { id: retryId }, data: { available_at: new Date(0) } });
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        deliveryCalls.push(String(input));
+        return { ok: true, status: 204, headers: new Headers() } as Response;
+      }) as typeof fetch;
+      await database.admin_discord_notifications.updateMany({
+        where: { id: { in: [retryId, successId, additionalId, finalId, sixthId] } }, data: { available_at: new Date(0) },
+      });
+      assert.deepEqual(await processStandaloneAdminNotifications(), { processed: 5, sent: 5 });
+      assert.equal(deliveryCalls.length, 9);
+      for (const id of [retryId, successId, additionalId, finalId, sixthId]) {
+        const delivered = await database.admin_discord_notifications.findUniqueOrThrow({ where: { id } });
+        assert.equal(delivered.status, 'sent');
+        assert.equal(delivered.attempts, id === sixthId ? 1 : 2);
+        assert.equal(delivered.http_status, 204);
+        assert.equal(JSON.stringify(delivered).includes(token), false);
+      }
+
+      const concurrentIds = Array.from({ length: 10 }, () => randomUUID());
+      await database.admin_discord_notifications.createMany({
+        data: concurrentIds.map((id, index) => ({
+          id, group_id: groupId, group_name: 'Local notifications', kind: 'webhook_changed', destination: 'group',
+          destination_id: config.destination_id, changes: {}, created_at: new Date(Date.UTC(2001, 0, 1, 0, 0, index)),
+        })),
+      });
+      const concurrentRequests: string[] = [];
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { embeds: { footer: { text: string } }[] };
+        concurrentRequests.push(body.embeds[0].footer.text);
+        await new Promise(resolve => setTimeout(resolve, 25));
+        return { ok: true, status: 204, headers: new Headers() } as Response;
+      }) as typeof fetch;
+      const batches = await Promise.all([processStandaloneAdminNotifications(), processStandaloneAdminNotifications()]);
+      assert.deepEqual(batches.map(batch => batch.processed).sort(), [5, 5]);
+      assert.deepEqual(batches.map(batch => batch.sent).sort(), [5, 5]);
+      assert.equal(concurrentRequests.length, 10);
+      assert.equal(new Set(concurrentRequests).size, 10);
+      const concurrentRows = await database.admin_discord_notifications.findMany({ where: { id: { in: concurrentIds } } });
+      assert.equal(concurrentRows.every(row => row.status === 'sent' && row.attempts === 1), true);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   } finally {
     await database.admin_discord_notifications.deleteMany({ where: { OR: [{ group_id: groupId }, { actor_id: adminId, destination: 'site' }] } });
     await database.group_admin_discord.deleteMany({ where: { group_id: groupId } });
@@ -130,5 +226,8 @@ test('standalone admin notification settings use signed PostgreSQL authorization
     }
     await database.admin_discord_destinations.deleteMany({ where: { webhook_url: { in: [groupWebhook, siteWebhook] } } });
     await database.public_users.deleteMany({ where: { id: { in: [adminId, memberId] } } });
+    await database.admin_discord_notifications.deleteMany({
+      where: { OR: [{ group_id: groupId }, { actor_id: adminId, destination: 'site' }] },
+    });
   }
 });

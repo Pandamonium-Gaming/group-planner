@@ -131,12 +131,13 @@ Webhook configuration alerts identify changed fields, never credential values.
 Large permission diffs are truncated to Discord's field limit; the private queue
 retains the complete change metadata.
 
-The authenticated `/api/admin/notifications/deliver` worker claims five queued
-deliveries per invocation using row locks. Vercel Cron runs it every minute on
-**production**; this requires a Vercel plan supporting that frequency. For local,
-preview or development deployments, use an external scheduler with the same
-authorization header. Separate databases, secrets and channels prevent
-cross-environment delivery.
+The authenticated `/api/admin/notifications/deliver` worker claims up to five
+queued deliveries per invocation using PostgreSQL row locks and `SKIP LOCKED`
+when the standalone backend is selected; v1 retains its Supabase queue path.
+Vercel Cron is configured to run it every minute on **production**; this requires
+a Vercel plan supporting that frequency. For local, preview or development
+deployments, use an external scheduler with the same authorization header.
+Separate databases, secrets and channels prevent cross-environment delivery.
 
 Rate-limited responses are rescheduled (at least one minute, at most five total
 attempts). Timeouts, network errors, server errors and interrupted workers are
@@ -632,9 +633,9 @@ Site-wide and group administrator-notification settings and history also use
 signed PostgreSQL APIs. Site access is checked against the configured Discord
 administrator allowlist, group settings remain Admin-only, webhook URLs are
 never returned to clients, and preference changes retain their audit records
-and disabled-category queue handling. The notification delivery worker and
-other webhook delivery endpoints remain on the legacy path and are not enabled
-by this change.
+and disabled-category queue handling. The delivery worker uses PostgreSQL in
+standalone mode; its cron was not started during local validation. Other
+application-triggered webhook delivery endpoints remain on the legacy path.
 
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
@@ -672,8 +673,8 @@ status if any character fails. No scheduler has been started.
 
 These paths are exercised in the disposable validation database, never in the
 pristine production mirror. Other feature routes, browser consumers, storage,
-realtime and notification workers still need conversion. Do not start the full
-app with copied production data yet.
+realtime, application-triggered webhook endpoints and operational tooling still
+need conversion. Do not start the full app with copied production data yet.
 
 Stop just this rehearsal without deleting its data:
 

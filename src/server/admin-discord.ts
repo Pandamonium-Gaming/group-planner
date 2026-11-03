@@ -1,7 +1,9 @@
+import { Prisma } from '@prisma/client';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isDiscordWebhookUrl } from '@/lib/discordConfig';
 import { PERMISSIONS, ROLE_CONFIG } from '@/lib/permissions';
 import { isAdminRoleMentions, isDiscordRoleId, type AdminCategorySettings, type AdminRoleMentions } from '@/lib/adminNotifications';
+import { getPrisma } from '@/server/data/prisma';
 
 export const ADMIN_EVENT_TITLES = {
   account_registered: 'New account registered',
@@ -45,6 +47,11 @@ export interface AdminNotification {
   attempts: number;
   created_at: string;
   mention_role_id?: string | null;
+}
+
+function requiredGroupId(event: Pick<AdminNotification, 'destination' | 'group_id'>) {
+  if (event.destination !== 'group' || !event.group_id) throw new Error('Group notification is missing its group');
+  return event.group_id;
 }
 
 function text(value: string) {
@@ -230,6 +237,110 @@ export async function processAdminNotifications(client: SupabaseClient) {
     const { data: updated, error: updateError } = await client.from('admin_discord_notifications').update(result)
       .eq('id', event.id).eq('status', 'processing').select('id').single();
     if (updateError || !updated) throw new Error('Unable to record admin delivery result; check Discord before retrying');
+    if (result.status === 'failed' || result.status === 'uncertain') {
+      console.error('[admin-discord] Notification not confirmed:', event.id, result.status, result.http_status);
+    }
+    return result.status;
+  }));
+  if (settled.some(result => result.status === 'rejected')) {
+    throw new Error('Unable to complete admin notifications; inspect claimed deliveries before retrying');
+  }
+  const outcomes = settled.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+  return { processed: outcomes.length, sent: outcomes.filter(status => status === 'sent').length };
+}
+
+export async function processStandaloneAdminNotifications() {
+  const database = getPrisma();
+  const claimed = await database.$queryRaw<AdminNotification[]>(Prisma.sql`
+    WITH interrupted AS (
+      UPDATE public.admin_discord_notifications
+      SET status = 'uncertain',
+          error = 'Worker interrupted; delivery may have occurred. Check Discord before retrying.'
+      WHERE status = 'processing' AND claimed_at < now() - interval '5 minutes'
+      RETURNING id
+    ),
+    next_batch AS (
+      SELECT id
+      FROM public.admin_discord_notifications
+      WHERE status = 'pending' AND available_at <= now()
+      ORDER BY created_at, id
+      LIMIT 5
+      FOR UPDATE SKIP LOCKED
+    ),
+    claimed AS (
+      UPDATE public.admin_discord_notifications AS notification
+      SET status = 'processing', claimed_at = now(), attempts = notification.attempts + 1
+      FROM next_batch
+      WHERE notification.id = next_batch.id
+      RETURNING notification.*
+    )
+    SELECT * FROM claimed ORDER BY created_at, id
+  `);
+  const events = claimed.map(event => ({ ...event, created_at: new Date(event.created_at).toISOString() }));
+  const settled = await Promise.allSettled(events.map(async event => {
+    const config = event.destination === 'site'
+      ? await database.site_admin_discord.findUnique({
+        where: { id: true }, select: { categories: true, webhook_override: true, destination_id: true, role_mentions: true },
+      })
+      : await database.group_admin_discord.findUnique({
+        where: { group_id: requiredGroupId(event) }, select: { categories: true },
+      });
+    const categories = config?.categories as AdminCategorySettings | null | undefined;
+    if (categories?.[event.kind] === false) {
+      const skipped = await database.admin_discord_notifications.updateMany({
+        where: { id: event.id, status: 'processing' },
+        data: { status: 'skipped', error: 'Notification category disabled' },
+      });
+      if (skipped.count !== 1) throw new Error('Unable to record disabled notification');
+      return 'skipped';
+    }
+
+    let webhook: string | null = null;
+    let destinationId = event.destination_id;
+    if (event.destination === 'site') {
+      const siteConfig = config as {
+        categories: Prisma.JsonValue; webhook_override: boolean; destination_id: string | null; role_mentions: Prisma.JsonValue | null;
+      } | null;
+      if (siteConfig?.webhook_override) destinationId = siteConfig.destination_id;
+      else webhook = process.env.ADMIN_DISCORD_WEBHOOK_URL || null;
+    }
+    if ((event.destination === 'group' || (config as { webhook_override?: boolean } | null)?.webhook_override) && destinationId) {
+      const destination = await database.admin_discord_destinations.findUnique({
+        where: { id: destinationId }, select: { webhook_url: true },
+      });
+      if (!destination) throw new Error('Unable to load private admin destination; claimed delivery will become uncertain');
+      webhook = destination.webhook_url;
+    }
+
+    const details: NotificationDetails = {};
+    if (webhook) {
+      if (event.destination === 'site') {
+        const siteConfig = config as { role_mentions: Prisma.JsonValue | null } | null;
+        const roles: unknown = siteConfig?.role_mentions ?? JSON.parse(process.env.ADMIN_DISCORD_ROLE_MENTIONS || '{}');
+        if (!isAdminRoleMentions(roles)) throw new Error('Invalid site admin role mention configuration');
+        details.mentionRoleId = roles[event.kind];
+      } else {
+        details.mentionRoleId = event.mention_role_id;
+      }
+      for (const [id, field] of [[event.actor_id, 'actorName'], [event.subject_id, 'subjectName']] as const) {
+        if (!id) continue;
+        const user = await database.public_users.findUnique({
+          where: { id }, select: { display_name: true, discord_username: true },
+        });
+        details[field] = user?.display_name?.trim() || user?.discord_username?.trim() || null;
+      }
+      if (event.group_id && event.kind !== 'group_deleted') {
+        const group = await database.groups.findUnique({ where: { id: event.group_id }, select: { slug: true } });
+        details.groupSlug = group?.slug ?? undefined;
+      }
+    }
+
+    const result = await send(event, webhook, details);
+    const updated = await database.admin_discord_notifications.updateMany({
+      where: { id: event.id, status: 'processing' },
+      data: { ...result, ...(result.available_at ? { available_at: new Date(result.available_at) } : {}) },
+    });
+    if (updated.count !== 1) throw new Error('Unable to record admin delivery result; check Discord before retrying');
     if (result.status === 'failed' || result.status === 'uncertain') {
       console.error('[admin-discord] Notification not confirmed:', event.id, result.status, result.http_status);
     }
