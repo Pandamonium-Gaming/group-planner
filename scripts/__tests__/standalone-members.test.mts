@@ -159,10 +159,10 @@ test('standalone membership and character transactions use only local PostgreSQL
       await denied(mutate('member', 'set_profession_rank', { character_id: wow.id, profession_id: 'mining', rank: 1 }), 400);
     });
 
-    await t.test('disabled games block mutations; subscriber work is explicitly unavailable rather than partially saved', async () => {
-      await denied(create('member', { subscriber_tier: 'imperator' }, 'starcitizen'), 501);
+    await t.test('disabled games block mutations; invalid subscriber inputs do not partially save', async () => {
+      await denied(create('member', { subscriber_tier: 'invalid' }, 'starcitizen'), 400);
       const sc = await create('member', {}, 'starcitizen');
-      await denied(mutate('member', 'update_character', { character_id: sc.id, changes: { name: 'Not saved', subscriber_tier: null } }), 501);
+      await denied(mutate('member', 'update_character', { character_id: sc.id, changes: { name: 'Not saved', subscriber_since: 'invalid' } }), 400);
       assert.equal((await database.members.findUniqueOrThrow({ where: { id: sc.id } })).name, 'Local character');
       await denied(mutateStandaloneGroupGame(users.officer, groupId, 'aoc', 'add'));
       await mutateStandaloneGroupGame(users.admin, groupId, 'aoc', 'add');

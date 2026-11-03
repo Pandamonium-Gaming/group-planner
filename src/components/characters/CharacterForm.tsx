@@ -123,7 +123,7 @@ export function CharacterForm({
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSuccess, setSyncSuccess] = useState(false);
   const { t } = useLanguage();
-  const canUseV2Api = getClientAuthStack() === 'v2' && typeof fetch === 'function';
+  const canUseV2Api = getClientAuthStack() === 'v2';
 
   const isAoC = gameSlug === 'aoc';
   const isStarCitizen = gameSlug === 'starcitizen';
@@ -197,9 +197,10 @@ export function CharacterForm({
     setError(null);
     
     try {
-      let result: { success: boolean; error?: string } = { success: false };
+      let result: { success: boolean; error?: string; subscriber_ships_month?: string | null } = { success: false };
 
-      if (canUseV2Api && group?.id) {
+      if (canUseV2Api) {
+        if (!group?.id) throw new Error('Group not found');
         const response = await fetch('/api/group/members', {
           method: 'POST',
           credentials: 'include',
@@ -217,14 +218,14 @@ export function CharacterForm({
         });
 
         if (response.ok) {
-          result = { success: true };
+          result = await response.json();
         } else {
           const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
           result = { success: false, error: payload.details || payload.error || `Failed to sync ships (${response.status})` };
         }
       }
 
-      if (!result.success) {
+      if (!canUseV2Api) {
         result = await syncSubscriberShips(
           supabase,
           characterId,
@@ -233,7 +234,7 @@ export function CharacterForm({
       }
       
       if (result.success) {
-        const currentMonth = getCurrentMonthKey();
+        const currentMonth = result.subscriber_ships_month === undefined ? getCurrentMonthKey() : result.subscriber_ships_month;
         setFormData({ ...formData, subscriber_ships_month: currentMonth });
         setSyncSuccess(true);
         setTimeout(() => setSyncSuccess(false), 3000);

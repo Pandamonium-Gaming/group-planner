@@ -1,0 +1,68 @@
+import { NextRequest } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+import { POST, DELETE } from '@/app/api/group/ships/route';
+import { GET } from '@/app/api/group/ships-overview/route';
+import { MemberRequestError } from '../member-request';
+import { mutateStandaloneShip, readStandaloneShips } from '../ship-service';
+
+jest.mock('next/server', () => ({
+  NextResponse: { json: (body: unknown, init?: ResponseInit) => ({ status: init?.status ?? 200, json: async () => body }) },
+}));
+jest.mock('@/auth', () => ({ auth: jest.fn() }));
+jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
+jest.mock('../ship-service', () => ({ mutateStandaloneShip: jest.fn(), readStandaloneShips: jest.fn() }));
+const { auth } = jest.requireMock('@/auth') as { auth: jest.Mock };
+const mockRead = jest.mocked(readStandaloneShips);
+const mockMutate = jest.mocked(mutateStandaloneShip);
+const originalBackend = process.env.APP_DATA_BACKEND;
+
+const request = (body: unknown = {}, badJson = false) => ({
+  nextUrl: new URL('http://localhost/api/group/ships-overview?group_id=group-1'),
+  json: async () => { if (badJson) throw new SyntaxError('Bad JSON'); return body; },
+}) as NextRequest;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  process.env.APP_DATA_BACKEND = 'postgres';
+  auth.mockResolvedValue({ user: { id: 'signed-user' } });
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => {
+  if (originalBackend === undefined) delete process.env.APP_DATA_BACKEND;
+  else process.env.APP_DATA_BACKEND = originalBackend;
+  jest.restoreAllMocks();
+});
+
+it('denies unauthenticated overview/add/delete without creating remote clients', async () => {
+  auth.mockResolvedValue(null);
+  expect((await GET(request())).status).toBe(401);
+  expect((await POST(request())).status).toBe(401);
+  expect((await DELETE(request())).status).toBe(401);
+  expect(mockRead).not.toHaveBeenCalled();
+  expect(mockMutate).not.toHaveBeenCalled();
+  expect(createClient).not.toHaveBeenCalled();
+});
+
+it('uses the signed identity and Star Citizen scope for all standalone ship routes', async () => {
+  mockRead.mockResolvedValue({ characters: [], ships: [], ownCharacterIds: [] });
+  mockMutate.mockResolvedValue({ success: true });
+  const body = { group_id: 'group-1', user_id: 'spoofed-user' };
+  expect((await GET(request())).status).toBe(200);
+  expect((await POST(request(body))).status).toBe(200);
+  expect((await DELETE(request(body))).status).toBe(200);
+  expect(mockRead).toHaveBeenCalledWith('signed-user', 'group-1', 'starcitizen');
+  expect(mockMutate).toHaveBeenCalledWith('signed-user', body, 'add');
+  expect(mockMutate).toHaveBeenCalledWith('signed-user', body, 'delete');
+  expect(createClient).not.toHaveBeenCalled();
+});
+
+it('reports malformed requests, domain errors and unexpected failures without a remote fallback or leaked details', async () => {
+  expect((await POST(request({}, true))).status).toBe(400);
+  mockMutate.mockRejectedValue(new MemberRequestError(403, 'Forbidden'));
+  expect((await DELETE(request())).status).toBe(403);
+  mockRead.mockRejectedValue(new Error('Private connection detail'));
+  const result = await GET(request());
+  expect(result.status).toBe(500);
+  expect(await result.json()).toEqual({ error: 'Ship request failed' });
+  expect(createClient).not.toHaveBeenCalled();
+});

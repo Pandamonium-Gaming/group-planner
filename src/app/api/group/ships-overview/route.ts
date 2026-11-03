@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { auth } from '@/auth';
+import { getDataBackend } from '@/server/data/backend';
+import { standaloneShipRequest } from '@/server/groups/ship-route';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -20,6 +22,7 @@ function getSupabaseAdmin() {
 }
 
 export async function GET(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneShipRequest(request, 'read');
   const { searchParams } = new URL(request.url);
   const groupId = searchParams.get('group_id');
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Ship, Loader2, AlertCircle, Trash2,
   Sword, Shield, Package, Wrench, Search, Rocket, Heart,
@@ -235,13 +235,16 @@ export function ShipsView({ characters, userId, canManage, groupId, gameSlug = '
             return;
           } else {
             const errorData = await response.json().catch(() => ({}));
+            if (getClientAuthStack() === 'v2') throw new Error(errorData.error || `Failed to load ships (${response.status})`);
             console.error('Ships overview API error:', response.status, errorData);
           }
         } catch (apiError) {
+          if (getClientAuthStack() === 'v2') throw apiError;
           console.error('Ships overview API fetch error:', apiError);
         }
       }
 
+      if (getClientAuthStack() === 'v2') throw new Error('Group not found');
       // Fallback to client-side query if API is unavailable
       const shipsByCharacter: Record<string, CharacterShip[]> = {};
       characters.forEach(char => {
@@ -272,6 +275,10 @@ export function ShipsView({ characters, userId, canManage, groupId, gameSlug = '
       setCharacterShips(shipsByCharacter);
     } catch (err) {
       console.error('Failed to load ships:', err);
+      if (getClientAuthStack() === 'v2') {
+        setGuildCharacters([]);
+        setCharacterShips({});
+      }
       setError(err instanceof Error ? err.message : 'Failed to load ships');
     } finally {
       setLoading(false);
@@ -625,5 +632,3 @@ export function ShipsView({ characters, userId, canManage, groupId, gameSlug = '
     </div>
   );
 }
-
-

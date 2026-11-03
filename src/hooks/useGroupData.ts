@@ -277,10 +277,11 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
     const targetGameSlug = gameSlug || 'aoc';
     const targetUserId = data.user_id !== undefined ? data.user_id : (currentUserId || null);
     let insertedData: Array<{ id: string }> | null = null;
+    let subscriberSyncHandled = false;
 
     if (canUseV2Api) {
       try {
-        const payload = await callMembersApi<{ character?: { id?: string } }>(
+        const payload = await callMembersApi<{ character?: { id?: string }; subscriberSyncHandled?: boolean }>(
           {
             action: 'create_character',
             group_id: group.id,
@@ -299,6 +300,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
         if (payload.character?.id) {
           insertedData = [{ id: payload.character.id }];
         }
+        subscriberSyncHandled = payload.subscriberSyncHandled === true;
       } catch (apiError) {
         console.error('[useGroupData] Character API creation failed:', apiError);
         throw apiError;
@@ -340,7 +342,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
     }
 
     // Handle subscriber tier for Star Citizen new character creation
-    if (targetGameSlug === 'starcitizen' && data.subscriber_tier && insertedData && insertedData.length > 0) {
+    if (!subscriberSyncHandled && targetGameSlug === 'starcitizen' && data.subscriber_tier && insertedData && insertedData.length > 0) {
       try {
         const characterId = insertedData[0].id;
 
@@ -511,12 +513,13 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
       return;
     }
 
+    let subscriberSyncHandled = false;
     if (Object.keys(memberData).length > 0) {
       let updatedViaApi = false;
 
       if (canUseV2Api) {
         try {
-          await callMembersApi<{ success: boolean }>(
+          const payload = await callMembersApi<{ success: boolean; subscriberSyncHandled?: boolean }>(
             {
               action: 'update_character',
               group_id: group.id,
@@ -525,6 +528,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
             },
             'Failed to update character'
           );
+          subscriberSyncHandled = payload.subscriberSyncHandled === true;
           updatedViaApi = true;
         } catch (apiError) {
           console.error('[useGroupData] Character API update failed:', apiError);
@@ -593,7 +597,7 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
     }
 
     // Handle subscriber tier changes for Star Citizen
-    if (effectiveGame === 'starcitizen') {
+    if (!subscriberSyncHandled && effectiveGame === 'starcitizen') {
       const oldTier = (character as any)?.subscriber_tier as 'centurion' | 'imperator' | null | undefined;
       const newTier = data.subscriber_tier as 'centurion' | 'imperator' | null | undefined;
 

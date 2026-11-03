@@ -230,8 +230,15 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   account/game, synchronize ranks and identify audit actors. Local synthetic
   tests cover denials, concurrent writes and real database rollback.
 * The v2 core hooks no longer fall back to remote Supabase after API failures.
-  Standalone subscriber ship synchronization remains explicitly gated with
-  HTTP 501; full browser/OAuth testing has not started.
+  Ship overview reads and subscriber resync also fail explicitly without remote
+  retries. Full browser/OAuth testing has not started.
+* Standalone ship add/remove operations enforce the configured minimum role and
+  saved permissions. Subscriber changes and monthly reconciliation are atomic;
+  missing monthly data rejects changes without deleting existing perks.
+* A forward standalone migration moves loaner cleanup to AFTER DELETE, covering
+  character/group cascades and shared loaners in real PostgreSQL tests.
+  Ship maintenance is disabled by default and requires explicit enablement plus
+  the cron secret. No workers or scheduler have been started.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.

@@ -1,26 +1,16 @@
-import { Prisma, race, archetype } from '@prisma/client';
+import { type Prisma, race, archetype } from '@prisma/client';
 import { getPrisma } from '@/server/data/prisma';
 import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 import { getRoleHierarchy, type GroupRole } from '@/lib/permissions';
 import { getWowForeverFaction, isValidWowForeverSelection, resetChangedWowProfessionRanks } from '@/games/wowforever/config';
 import { PROFESSION_BY_ID } from '@/lib/professions';
-
-export class MemberRequestError extends Error {
-  constructor(public readonly status: number, message: string) { super(message); }
-}
+import { groupLock, MemberRequestError, memberId, memberObject } from './member-request';
+import { subscriberFields, subscriberTier, syncStandaloneSubscriberShips } from './subscriber-service';
+import { requireShipMutationAccess } from './ship-service';
+export { MemberRequestError, memberId, memberObject } from './member-request';
 
 function invalid(message: string): never { throw new MemberRequestError(400, message); }
 function forbidden(): never { throw new MemberRequestError(403, 'Forbidden'); }
-export function memberObject(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('Expected an object');
-  return value as Record<string, unknown>;
-}
-export function memberId(value: unknown): string {
-  if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
-    invalid('Expected a UUID');
-  }
-  return value;
-}
 function text(value: unknown, maximum: number, nullable?: false): string;
 function text(value: unknown, maximum: number, nullable: true): string | null;
 function text(value: unknown, maximum: number, nullable = false): string | null {
@@ -82,12 +72,6 @@ function characterFields(input: Record<string, unknown>, gameSlug: string): Part
       if (key in input) result[key] = text(input[key], 50, true);
     }
   }
-  if (gameSlug === 'starcitizen') {
-    // Ship synchronization must be migrated atomically before subscriber changes are enabled.
-    if (['subscriber_tier', 'subscriber_since', 'subscriber_ships_month'].some(key => key in input)) {
-      throw new MemberRequestError(501, 'Standalone subscriber ship synchronization is not implemented yet');
-    }
-  }
   return result;
 }
 
@@ -101,12 +85,6 @@ function validateWow(data: Record<string, unknown>) {
   }) || (data.wow_race === 'Skyborne' && !getWowForeverFaction('Skyborne', optional('wow_class') || '', optional('wow_faction')))) {
     invalid('Invalid WoW Forever character selection');
   }
-}
-
-async function groupLock(tx: Prisma.TransactionClient, groupId: string, userId: string) {
-  await tx.$queryRaw(Prisma.sql`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${`group:${groupId}`}, 0))`);
-  // Imported audit triggers read this transaction-local actor; never accept it from the request body.
-  await tx.$queryRaw(Prisma.sql`SELECT set_config('request.jwt.claim.sub', ${userId}, true)`);
 }
 
 export async function readStandaloneMembers(userId: string, query: {
@@ -230,6 +208,7 @@ export async function mutateStandaloneMember(userId: string, body: unknown) {
         await canManageOwner(ownerId);
       }
       const fields = characterFields(input, gameSlug);
+      if (gameSlug === 'starcitizen') Object.assign(fields, subscriberFields(input));
       if (gameSlug === 'wowforever') validateWow({ ...input, ...fields });
       if (input.is_main && ownerId) {
         await tx.members.updateMany({ where: { group_id: groupId, user_id: ownerId, game_slug: gameSlug, is_main: true }, data: { is_main: false } });
@@ -239,7 +218,11 @@ export async function mutateStandaloneMember(userId: string, body: unknown) {
         data: { ...fields, name: text(input.name, 100), group_id: groupId, game_slug: gameSlug, user_id: ownerId,
           discord_id: owner?.discord_id ?? null },
       });
-      return { character };
+      if (gameSlug === 'starcitizen' && 'subscriber_tier' in fields) {
+        if (character.subscriber_tier) await requireShipMutationAccess(tx, userId, groupId, ownerId, 'subscriber');
+        Object.assign(character, await syncStandaloneSubscriberShips(tx, character.id, character.subscriber_tier));
+      }
+      return { character, subscriberSyncHandled: true };
     }
     if (['update_character', 'delete_character', 'set_profession_rank', 'update_character_rank', 'sync_subscriber_tier'].includes(String(action))) {
       const characterId = memberId(payload.character_id);
@@ -252,7 +235,14 @@ export async function mutateStandaloneMember(userId: string, body: unknown) {
         if (!manager) forbidden();
       } else if (!permits(`characters_${action === 'delete_character' ? 'delete' : 'edit'}_${ownCharacter ? 'own' : 'any'}`)
         && !(ownCharacter && permits(`characters_${action === 'delete_character' ? 'delete' : 'edit'}_any`))) forbidden();
-      if (action === 'sync_subscriber_tier') throw new MemberRequestError(501, 'Standalone subscriber ship synchronization is not implemented yet');
+      if (action === 'sync_subscriber_tier') {
+        if (target.game_slug !== 'starcitizen') invalid('Subscriber ships require a Star Citizen character');
+        if ('new_tier' in payload && subscriberTier(payload.new_tier) !== target.subscriber_tier) {
+          throw new MemberRequestError(409, 'Save the subscriber tier before resynchronizing ships');
+        }
+        await requireShipMutationAccess(tx, userId, groupId, target.user_id, 'subscriber');
+        return { success: true, ...await syncStandaloneSubscriberShips(tx, characterId, target.subscriber_tier) };
+      }
       if (action === 'delete_character') {
         await tx.members.delete({ where: { id: characterId } });
         return { success: true };
@@ -278,6 +268,7 @@ export async function mutateStandaloneMember(userId: string, body: unknown) {
       const raw = memberObject(payload.changes);
       const changes = target.game_slug === 'wowforever' ? resetChangedWowProfessionRanks(raw, target) : raw;
       const fields = characterFields(changes, target.game_slug);
+      if (target.game_slug === 'starcitizen') Object.assign(fields, subscriberFields(changes, target.subscriber_ships_month));
       if ('rank' in changes && !manager) forbidden();
       let ownerId = target.user_id;
       if ('user_id' in changes) {
@@ -303,7 +294,11 @@ export async function mutateStandaloneMember(userId: string, body: unknown) {
       if ('rank' in fields && ownerId) {
         await tx.group_members.updateMany({ where: { group_id: groupId, user_id: ownerId }, data: { guild_rank: fields.rank } });
       }
-      return { success: true };
+      if (target.game_slug === 'starcitizen' && 'subscriber_tier' in fields && fields.subscriber_tier !== target.subscriber_tier) {
+        await requireShipMutationAccess(tx, userId, groupId, ownerId, 'subscriber');
+        await syncStandaloneSubscriberShips(tx, characterId, fields.subscriber_tier);
+      }
+      return { success: true, subscriberSyncHandled: true };
     }
     if (!['accept_member', 'reject_member', 'remove_member', 'update_role', 'update_rank', 'update_user_rank', 'leave'].includes(String(action))) {
       invalid('Unsupported action');

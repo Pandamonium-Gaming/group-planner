@@ -19,6 +19,8 @@ const character = { id: 'character-1', name: 'Local character', game_slug: 'aoc'
 let mutationStatus: number;
 let own: { role: string; is_creator: boolean; approved_at: string | null } | null;
 let rosterStatus: number;
+let subscriberSyncHandled: boolean;
+let rosterGame: string;
 const reply = (data: unknown, status = 200) => ({ ok: status < 400, status, json: async () => data });
 
 beforeEach(() => {
@@ -26,10 +28,12 @@ beforeEach(() => {
   global.fetch = mockFetch;
   mutationStatus = 200;
   rosterStatus = 200;
+  subscriberSyncHandled = false;
+  rosterGame = 'aoc';
   own = { role: 'member', is_creator: false, approved_at: '2026-01-01' };
   mockFetch.mockImplementation(async (input: string, init?: RequestInit) => {
     if (init?.method === 'POST') {
-      return reply(mutationStatus === 200 ? { success: true, character } : { error: 'Local API denied the operation' }, mutationStatus);
+      return reply(mutationStatus === 200 ? { success: true, character, subscriberSyncHandled } : { error: 'Local API denied the operation' }, mutationStatus);
     }
     if (input.includes('by-slug')) return reply({ group });
     if (input.includes('auth/session')) return reply({ authenticated: true, user: { id: 'user-1' } });
@@ -37,7 +41,7 @@ beforeEach(() => {
     if (input.includes('view=memberships')) {
       return reply({ members: [{ id: 'membership-1', user_id: 'user-1', ...own, users: { display_name: 'Local user' } }] });
     }
-    if (input.includes('/api/group/members?')) return reply({ members: [character] }, rosterStatus);
+    if (input.includes('/api/group/members?')) return reply({ members: [{ ...character, game_slug: rosterGame }] }, rosterStatus);
     throw new Error(`Unexpected API request: ${input}`);
   });
   jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -93,6 +97,21 @@ describe('v2 character operations never fall back to Supabase', () => {
     await waitFor(() => expect(result.current.characters).toHaveLength(1));
     await act(async () => { await result.current.updateCharacter(character.id, { name: 'Granted by override' }); });
     expect(mockFetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true);
+    expect(supabase.from).not.toHaveBeenCalled();
+  });
+
+  it.each(['create', 'update'] as const)('does not send a second ship mutation after atomic subscriber %s', async action => {
+    subscriberSyncHandled = true;
+    rosterGame = 'starcitizen';
+    const { result } = renderHook(() => useGroupData('local-group', 'starcitizen'));
+    await waitFor(() => expect(result.current.characters).toHaveLength(1));
+    await act(async () => {
+      if (action === 'create') await result.current.addCharacter({ name: 'Subscriber', subscriber_tier: 'imperator' });
+      else await result.current.updateCharacter(character.id, { subscriber_tier: 'imperator' });
+    });
+    const posts = mockFetch.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0][1].body)[action === 'create' ? 'character' : 'changes']).toMatchObject({ subscriber_tier: 'imperator' });
     expect(supabase.from).not.toHaveBeenCalled();
   });
 });

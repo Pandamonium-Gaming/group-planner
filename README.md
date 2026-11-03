@@ -554,12 +554,31 @@ Game configuration reads and administrator add/remove/archive operations also
 use PostgreSQL. The v2 hooks do not retry failed operations against Supabase.
 Pending applicants can read their own status without private roster access.
 
+Star Citizen ship overviews and add/remove operations now use PostgreSQL too.
+Mutations require the configured minimum ship role (Member by default) **and**
+the saved ship permissions. Officers cannot manage peer/administrator ships.
+Subscriber tier changes reconcile perks and the saved month in the character
+transaction; resync uses the saved tier, not a client-supplied entitlement.
+Owned ships are preserved. Missing monthly promotion data rejects subscriber
+changes/resync with HTTP 409 without saving partial changes; clearing a tier
+still removes its perks, and unrelated edits remain available.
+
+Standalone migration `20261103000400_loaner_delete_trigger` changes loaner cleanup
+to run after pledge deletion so character/group cascades cannot delete the same
+loaner twice. Existing shared-loaner behaviour remains covered by PostgreSQL
+tests. Neither this migration nor any auth changes have been applied remotely.
+
+The standalone `/api/sync/subscriber-ships` maintenance path is **disabled by
+default**. It requires both `STANDALONE_SHIP_MAINTENANCE_ENABLED=true` and a
+valid `Authorization: Bearer <CRON_SECRET>` header. Do not enable it against the
+pristine production mirror. It reconciles loaners and subscriber ships in
+per-character transactions, skips archived/disabled games and returns a failure
+status if any character fails. No scheduler has been started.
+
 These paths are exercised in the disposable validation database, never in the
-pristine production mirror. Star Citizen subscriber fields and ship
-synchronization explicitly return HTTP 501 in standalone mode until their
-atomic migration is implemented; they are not silently ignored or sent remotely.
-Other feature routes, browser consumers, storage, realtime and workers still
-need conversion. Do not start the full app with copied production data yet.
+pristine production mirror. Other feature routes, browser consumers, storage,
+realtime and notification workers still need conversion. Do not start the full
+app with copied production data yet.
 
 Stop just this rehearsal without deleting its data:
 

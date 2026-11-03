@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Ship, Plus, Trash2, Loader2, AlertCircle,
   Sword, Shield, Package, Wrench, Search, Rocket, Heart,
@@ -270,13 +270,16 @@ export function FleetView({ characters, userId, canManage, groupId }: FleetViewP
             return;
           } else {
             const errorData = await response.json().catch(() => ({}));
+            if (getClientAuthStack() === 'v2') throw new Error(errorData.error || `Failed to load ships (${response.status})`);
             console.error('Fleet ships overview API error:', response.status, errorData);
           }
         } catch (apiError) {
+          if (getClientAuthStack() === 'v2') throw apiError;
           console.error('Fleet ships overview API fetch error:', apiError);
         }
       }
 
+      if (getClientAuthStack() === 'v2') throw new Error('Group not found');
       const shipsByCharacter: Record<string, CharacterShip[]> = {};
       characters.forEach(char => {
         shipsByCharacter[char.id] = [];
@@ -306,6 +309,11 @@ export function FleetView({ characters, userId, canManage, groupId }: FleetViewP
       setCharacterShips(shipsByCharacter);
     } catch (err) {
       console.error('Failed to load ships:', err);
+      if (getClientAuthStack() === 'v2') {
+        setFleetCharacters([]);
+        setOwnCharacterIds([]);
+        setCharacterShips({});
+      }
       setError(err instanceof Error ? err.message : 'Failed to load ships');
     } finally {
       setLoading(false);
