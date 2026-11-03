@@ -74,9 +74,15 @@ async function run() {
     const memberships = await database.group_members.findMany({
       where: { user_id: { not: null } }, select: { group_id: true, user_id: true, role: true },
     });
+    const permissionColumns = await database.$queryRaw<{ column_name: string }[]>`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='group_permission_overrides'
+        AND column_name IN ('events_manage_rsvps', 'guild_bank_manage')`;
+    const currentPermissionSchema = permissionColumns.length === 2;
     for (const membership of memberships) {
       assert.ok(membership.user_id);
       assert.ok(membership.group_id);
+      if (!currentPermissionSchema) continue;
       const snapshot = await getGroupPermissionsSnapshot(membership.group_id, [membership.user_id]);
       assert.equal(snapshot?.userId, membership.user_id);
       assert.equal(snapshot?.role, membership.role);
@@ -89,7 +95,9 @@ async function run() {
           override?.characters_create ?? DEFAULT_ROLE_PERMISSIONS.trial.has('characters_create'));
       }
     }
-    console.log(`Read-only Prisma parity passed for ${users.length} profiles, ${groups.length} groups and ${memberships.length} memberships without Supabase credentials.`);
+    console.log(`Read-only Prisma parity passed for ${users.length} profiles and ${groups.length} groups without Supabase credentials.`);
+    if (currentPermissionSchema) console.log(`Current-schema permission parity passed for ${memberships.length} memberships.`);
+    else console.log(`Permission-service parity not run: pristine snapshot predates standalone event permission columns. ${memberships.length} memberships remain unchanged; current-schema permission checks run against the synthetic validation database.`);
   } finally { await database.$disconnect(); }
 }
 

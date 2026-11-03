@@ -1,4 +1,12 @@
 {
+  "eventWaitlist": {
+    "title": "Lista de espera",
+    "joined": "Te hemos añadido a la lista de espera. Pasarás automáticamente a la lista de asistentes cuando haya una plaza para tu rol.",
+    "join": "Unirse a la lista de espera",
+    "withdraw": "Retirar inscripción",
+    "removeGuest": "Eliminar invitado",
+    "saved": "Inscripción actualizada"
+  },
   "groupSettingsTabs": {
     "title": "Secciones de configuración del grupo",
     "general": "General",
@@ -1183,6 +1191,10 @@
     "events_delete_any": {
       "name": "Eliminar Cualquier Evento",
       "description": "Eliminar eventos de otros"
+    },
+    "events_manage_rsvps": {
+      "name": "Gestionar inscripciones a eventos",
+      "description": "Responder en nombre de miembros y eliminar inscripciones de invitados"
     },
     "events_rsvp": {
       "name": "RSVP a Eventos",

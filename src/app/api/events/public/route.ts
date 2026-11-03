@@ -1,5 +1,7 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { getDataBackend } from '@/server/data/backend';
+import { standaloneEventRequest } from '@/server/groups/event-route';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -12,7 +14,8 @@ function getSupabaseAdmin() {
   return createClient(url, key);
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneEventRequest(request, false, true);
   const supabaseAdmin = getSupabaseAdmin();
   if (!supabaseAdmin) {
     return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });

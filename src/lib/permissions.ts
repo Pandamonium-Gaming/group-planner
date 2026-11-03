@@ -121,6 +121,12 @@ export const PERMISSIONS = {
     name: 'RSVP to Events',
     description: 'Respond to event invitations'
   },
+  'events_manage_rsvps': {
+    id: 'events_manage_rsvps',
+    category: 'events' as PermissionCategory,
+    name: 'Manage Event RSVPs',
+    description: 'Respond on behalf of members and remove guest signups'
+  },
 
   // Parties
   'parties_create': {
@@ -282,6 +288,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<GroupRole, Set<string>> = {
   ]),
   
   officer: new Set([
+    'events_read',
+    'events_rsvp',
     // Characters
     'characters_create',
     'characters_edit_any',
@@ -294,6 +302,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<GroupRole, Set<string>> = {
     'events_create',
     'events_edit_any',
     'events_delete_any',
+    'events_manage_rsvps',
     // Parties
     'parties_create',
     'parties_edit_any',
@@ -312,6 +321,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<GroupRole, Set<string>> = {
   ]),
   
   member: new Set([
+    'events_read',
+    'events_rsvp',
     // Characters
     'characters_create',
     'characters_edit_own',
@@ -339,6 +350,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<GroupRole, Set<string>> = {
   ]),
   
   trial: new Set([
+    'events_read',
+    'events_rsvp',
     // Characters
     'characters_create',
     // Ships
@@ -415,4 +428,3 @@ export const ROLE_CONFIG: Record<GroupRole, { label: string; color: string; bord
     description: 'Application awaiting approval',
   }
 };
-

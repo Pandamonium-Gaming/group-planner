@@ -6,6 +6,7 @@ jest.mock('next/server', () => ({ NextResponse: {
 } }));
 jest.mock('@/auth', () => ({ auth: jest.fn().mockResolvedValue({ user: { id: 'admin' } }) }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
+jest.mock('@/server/groups/event-route', () => ({ standaloneEventRequest: jest.fn() }));
 
 const { createClient } = jest.requireMock('@supabase/supabase-js') as { createClient: jest.Mock };
 const insert = jest.fn();

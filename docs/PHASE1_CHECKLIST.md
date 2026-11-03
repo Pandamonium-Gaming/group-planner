@@ -259,6 +259,18 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   Local checks cover credential isolation, saved overrides, malformed input,
   atomic rollback and removed-game stale saves. Webhook test/delivery endpoints
   and administration notification settings are not converted by this milestone.
+* Events, announcements and member/guest RSVPs now have standalone PostgreSQL
+  paths with effective permissions, scoped ownership and transactional writes.
+  A dedicated RSVP-management permission defaults to Admins/Officers and is
+  configurable through the standalone permission editor. Public rosters omit
+  guest emails and private notes; allied registration verifies membership and
+  alliance. Members and guests share an automatic FIFO eligible waitlist with
+  attending-only capacity, null/zero limit handling and no eviction on reduction.
+  Started/cancelled events allow withdrawal but reject other signup changes.
+  Local migrations 010–011 affect only the synthetic validation database.
+  The pristine mirror is unchanged; its checker reports unavailable
+  current-schema permission parity explicitly rather than migrating it.
+  Discord delivery remains unconverted and no app or workers have been started.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.

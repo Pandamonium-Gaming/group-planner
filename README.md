@@ -579,6 +579,35 @@ The v2 panels load authoritative settings, show failures and never retry against
 Supabase or save defaults after a failed read. Webhook delivery/test endpoints
 and administration notification settings are separate remaining migration work.
 
+Events, announcements and member/guest RSVPs now have standalone PostgreSQL
+paths. Reads and mutations enforce effective permissions, signed ownership and
+group/game/character scope. The separate `events_manage_rsvps` permission grants
+on-behalf member changes and guest removal to Admins and Officers by default;
+event edit/delete permissions do not grant roster management. The standalone
+permission editor supports explicit role overrides and reports failed loads
+without saving defaults. Admin and pending permissions remain immutable.
+
+Members and guests share one automatic FIFO waitlist. Only Attending consumes
+capacity; Maybe does not. Total, per-role, combined DPS and Return of Reckoning
+category limits apply. Null limits are unlimited; zero limits queue everyone
+for that slot. Promotion skips entries whose role cannot fit or whose member
+or character is no longer eligible. Repeating the same queued role keeps its
+place; changing role joins the back. Slot release, capacity increases and event
+reopening promote eligible entries atomically. Capacity reductions never evict
+confirmed attendees. Started/cancelled events reject new or changed signups but
+allow withdrawal. Guest removal is organizer-managed; anonymous self-withdrawal
+is not implemented. Public reads exclude RSVP notes and guest emails, and allied
+registration verifies signed membership and a shared active alliance.
+
+Standalone migrations 010–011 add the waitlist enum/queue timestamps and nullable
+RSVP-management and guild-bank permission overrides. They have been applied only
+to the synthetic validation database, not the pristine production mirror.
+The mirror checker explicitly reports when its older schema cannot run the
+current permission service; profile/discovery and exact snapshot checks still
+run, with current permission behavior tested on the migrated synthetic database.
+Event consumers show failures without remote retries. Discord notification
+delivery remains separate, unconverted work; do not start the mixed runtime.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,

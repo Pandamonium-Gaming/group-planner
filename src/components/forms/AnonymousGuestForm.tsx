@@ -5,6 +5,7 @@ import { Users, X } from 'lucide-react';
 import { useToast } from '@/contexts/ToastContext';
 import { submitAnonymousGuestRsvp } from '@/lib/actions/anonymous-guest-rsvp';
 import { EventRole, EVENT_ROLES } from '@/lib/events';
+import { useLanguage } from '@/contexts/LanguageContext';
 
 interface AnonymousGuestFormProps {
   eventId: string;
@@ -13,6 +14,7 @@ interface AnonymousGuestFormProps {
 
 export function AnonymousGuestForm({ eventId, onSuccess }: AnonymousGuestFormProps) {
   const { success, error } = useToast();
+  const { t } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({
@@ -54,7 +56,7 @@ export function AnonymousGuestForm({ eventId, onSuccess }: AnonymousGuestFormPro
       if ('error' in result) {
         error(result.error || 'Unknown error occurred');
       } else {
-        success(`${formData.guestName} has been registered for the event!`);
+        success(result.data?.status === 'waitlisted' ? t('eventWaitlist.joined') : `${formData.guestName} has been registered for the event!`);
         setFormData({ guestName: '', guestEmail: '', classId: '', role: 'ranged_dps' });
         setIsOpen(false);
         onSuccess();
@@ -184,4 +186,3 @@ export function AnonymousGuestForm({ eventId, onSuccess }: AnonymousGuestFormPro
     </div>
   );
 }
-

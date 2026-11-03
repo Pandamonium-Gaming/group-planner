@@ -4,6 +4,8 @@ import { auth } from '@/auth';
 import { roleHasPermission, type GroupRole } from '@/lib/permissions';
 import { isEventTypeAllowedForGame } from '@/lib/events';
 import { gameNotEnabledResponse, isGameNotEnabledError } from '@/server/game-write-errors';
+import { getDataBackend } from '@/server/data/backend';
+import { standaloneEventRequest } from '@/server/groups/event-route';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -41,6 +43,7 @@ async function requireGroupMembership(
 }
 
 export async function GET(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneEventRequest(request);
   const { searchParams } = new URL(request.url);
   const groupId = searchParams.get('group_id');
   const gameSlug = searchParams.get('game_slug') || 'aoc';
@@ -172,6 +175,7 @@ type EventMutationPayload =
     };
 
 export async function POST(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneEventRequest(request, true);
   const session = await auth();
   const userId = session?.user?.id;
 

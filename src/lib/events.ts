@@ -3,7 +3,7 @@
 // =====================================================
 
 export type EventType = 'raid' | 'siege' | 'gathering' | 'social' | 'farming_glint' | 'farming_materials' | 'farming_gear' | 'farming_other' | 'other' | 'missions' | 'salvaging' | 'pirating' | 'bounty_hunting' | 'dungeon' | 'leveling' | 'world_pvp' | 'battleground_pvp' | 'arena_pvp';
-export type RsvpStatus = 'attending' | 'maybe' | 'declined';
+export type RsvpStatus = 'attending' | 'maybe' | 'declined' | 'waitlisted';
 
 // Event type display config
 export const EVENT_TYPES: Record<EventType, { 
@@ -106,6 +106,7 @@ export const RSVP_STATUSES: Record<RsvpStatus, {
   attending: { name: 'Attending', icon: '✅', color: '#22c55e' },
   maybe: { name: 'Maybe', icon: '❓', color: '#eab308' },
   declined: { name: 'Declined', icon: '❌', color: '#ef4444' },
+  waitlisted: { name: 'Waitlisted', icon: '⏳', color: '#f59e0b' },
 };
 
 // Role type for events and parties
@@ -182,6 +183,7 @@ export interface EventRsvp {
   role: EventRole | null;
   note: string | null;
   responded_at: string;
+  waitlisted_at?: string | null;
   character?: EventCharacter | null;
   user?: {
     id: string;
@@ -198,7 +200,8 @@ export interface GuestEventRsvp {
   // Game registry ID; legacy UUID values remain readable but have no class mapping.
   class_id: string | null;
   role: EventRole;
-  status: 'attending' | 'maybe' | 'declined';
+  status: RsvpStatus;
+  waitlisted_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -210,6 +213,7 @@ export interface EventWithRsvps extends Event {
     attending: number;
     maybe: number;
     declined: number;
+    waitlisted?: number;
   };
   role_counts: {
     tank: { attending: number; maybe: number };
@@ -230,6 +234,24 @@ export interface Announcement {
   is_pinned: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export function withEventRoster(
+  event: Event & { event_rsvps?: EventRsvp[]; guest_event_rsvps?: GuestEventRsvp[] },
+  userId?: string | null,
+): EventWithRsvps {
+  const rsvps = event.event_rsvps || [];
+  const guests = event.guest_event_rsvps || [];
+  const all = [...rsvps, ...guests.map(guest => ({ ...guest, status: guest.status || 'attending' }))];
+  const count = (status: RsvpStatus) => all.filter(row => row.status === status).length;
+  const roleCounts = (role: EventRole) => ({
+    attending: all.filter(row => row.role === role && row.status === 'attending').length,
+    maybe: all.filter(row => row.role === role && row.status === 'maybe').length,
+  });
+  return { ...event, rsvps, guest_rsvps: guests, user_rsvp: rsvps.find(row => row.user_id === userId) ?? null,
+    rsvp_counts: { attending: count('attending'), maybe: count('maybe'), declined: count('declined'), waitlisted: count('waitlisted') },
+    role_counts: { tank: roleCounts('tank'), cleric: roleCounts('cleric'), bard: roleCounts('bard'),
+      ranged_dps: roleCounts('ranged_dps'), melee_dps: roleCounts('melee_dps') } };
 }
 
 // Common timezones for selection

@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
-import { Event, EventWithRsvps, EventRsvp, RsvpStatus, EventRole, Announcement, isEventTypeAllowedForGame } from '@/lib/events';
+import { Event, EventWithRsvps, EventRsvp, GuestEventRsvp, RsvpStatus, EventRole, Announcement, isEventTypeAllowedForGame, withEventRoster } from '@/lib/events';
 import { postEventNotification, postAnnouncementNotification } from '@/lib/webhookClient';
 import { useToast } from '@/contexts/ToastContext';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -20,8 +20,9 @@ interface UseEventsReturn {
   cancelEvent: (id: string) => Promise<void>;
   deleteEvent: (id: string) => Promise<void>;
   // RSVP actions  
-  setRsvp: (eventId: string, status: RsvpStatus, role?: EventRole | null, characterId?: string, note?: string) => Promise<void>;
+  setRsvp: (eventId: string, status: RsvpStatus, role?: EventRole | null, characterId?: string, targetUserId?: string, note?: string) => Promise<RsvpStatus | void>;
   removeRsvp: (eventId: string) => Promise<void>;
+  removeGuestRsvp: (eventId: string, guestId: string) => Promise<void>;
   // Announcement actions
   createAnnouncement: (announcement: Omit<Announcement, 'id' | 'created_at' | 'updated_at'>, sendDiscordNotification: boolean) => Promise<void>;
   updateAnnouncement: (id: string, updates: Partial<Announcement>) => Promise<void>;
@@ -37,6 +38,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestGeneration = useRef(0);
 
   // Reset state when groupId or gameSlug changes (prevent stale data on route transition)
   useEffect(() => {
@@ -47,7 +49,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
     }, 0);
 
     return () => clearTimeout(timerId);
-  }, [groupId, gameSlug]);
+  }, [groupId, gameSlug, userId]);
 
   const fetchEventsViaApi = useCallback(async () => {
     if (!groupId) {
@@ -69,52 +71,16 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
     }
 
     const payload = (await response.json()) as {
-      events?: Array<Event & { event_rsvps?: EventRsvp[]; guest_event_rsvps?: any[] }>;
+      events?: Array<Event & { event_rsvps?: EventRsvp[]; guest_event_rsvps?: GuestEventRsvp[] }>;
       announcements?: Announcement[];
+      current_user_id?: string;
     };
 
-    const eventsWithRsvps: EventWithRsvps[] = (payload.events || []).map((event) => {
-      const rsvps = event.event_rsvps || [];
-      const guestRsvps = event.guest_event_rsvps || [];
-      return {
-        ...event,
-        rsvps,
-        guest_rsvps: guestRsvps,
-        rsvp_counts: {
-          attending: rsvps.filter((r: EventRsvp) => r.status === 'attending').length + guestRsvps.length,
-          maybe: rsvps.filter((r: EventRsvp) => r.status === 'maybe').length,
-          declined: rsvps.filter((r: EventRsvp) => r.status === 'declined').length,
-        },
-        role_counts: {
-          tank: {
-            attending: rsvps.filter((r: EventRsvp) => r.role === 'tank' && r.status === 'attending').length +
-                       guestRsvps.filter((g: any) => g.role === 'tank').length,
-            maybe: rsvps.filter((r: EventRsvp) => r.role === 'tank' && r.status === 'maybe').length,
-          },
-          cleric: {
-            attending: rsvps.filter((r: EventRsvp) => r.role === 'cleric' && r.status === 'attending').length +
-                       guestRsvps.filter((g: any) => g.role === 'cleric').length,
-            maybe: rsvps.filter((r: EventRsvp) => r.role === 'cleric' && r.status === 'maybe').length,
-          },
-          bard: {
-            attending: rsvps.filter((r: EventRsvp) => r.role === 'bard' && r.status === 'attending').length +
-                       guestRsvps.filter((g: any) => g.role === 'bard').length,
-            maybe: rsvps.filter((r: EventRsvp) => r.role === 'bard' && r.status === 'maybe').length,
-          },
-          ranged_dps: {
-            attending: rsvps.filter((r: EventRsvp) => r.role === 'ranged_dps' && r.status === 'attending').length +
-                       guestRsvps.filter((g: any) => g.role === 'ranged_dps').length,
-            maybe: rsvps.filter((r: EventRsvp) => r.role === 'ranged_dps' && r.status === 'maybe').length,
-          },
-          melee_dps: {
-            attending: rsvps.filter((r: EventRsvp) => r.role === 'melee_dps' && r.status === 'attending').length +
-                       guestRsvps.filter((g: any) => g.role === 'melee_dps').length,
-            maybe: rsvps.filter((r: EventRsvp) => r.role === 'melee_dps' && r.status === 'maybe').length,
-          },
-        },
-        user_rsvp: userId ? rsvps.find((r: EventRsvp) => r.user_id === userId) || null : null,
-      };
-    });
+    if (!Array.isArray(payload.events) || !Array.isArray(payload.announcements)
+      || payload.events.some(event => !Array.isArray(event.event_rsvps) || !Array.isArray(event.guest_event_rsvps))) {
+      throw new Error('Invalid event response');
+    }
+    const eventsWithRsvps = payload.events.map(event => withEventRoster(event, payload.current_user_id ?? userId));
 
     return {
       events: eventsWithRsvps,
@@ -230,19 +196,24 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
 
   // Fetch all data
   const fetchData = useCallback(async () => {
+    const generation = ++requestGeneration.current;
     setLoading(true);
     setError(null);
 
     if (groupId && getClientAuthStack() === 'v2') {
       try {
         const payload = await fetchEventsViaApi();
+        if (generation !== requestGeneration.current) return;
         setEvents(payload.events);
         setAnnouncements(payload.announcements);
       } catch (err) {
+        if (generation !== requestGeneration.current) return;
         console.error('Error fetching events via API:', err);
+        setEvents([]);
+        setAnnouncements([]);
         setError(err instanceof Error ? err.message : 'Failed to load events');
       } finally {
-        setLoading(false);
+        if (generation === requestGeneration.current) setLoading(false);
       }
       return;
     }
@@ -258,7 +229,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
         void fetchData();
       }, 0);
 
-      return () => clearTimeout(timerId);
+      return () => { clearTimeout(timerId); requestGeneration.current++; };
     }
   }, [groupId, fetchData]);
 
@@ -300,6 +271,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
       }
 
       const payload = (await response.json()) as { event?: Event };
+      if (!payload.event?.id) throw new Error('Invalid event response');
       if (sendDiscordNotification && payload.event) await notifySaved(payload.event.id);
       await fetchData();
       return payload.event || null;
@@ -346,6 +318,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
         throw new Error('Missing group id');
       }
 
+      const { created_by: _creator, group_id: _group, ...editable } = updates;
       const response = await fetch('/api/group/events', {
         method: 'POST',
         credentials: 'include',
@@ -356,7 +329,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
           action: 'update_event',
           group_id: groupId,
           id,
-          updates,
+          updates: editable,
         }),
       });
 
@@ -533,7 +506,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
     targetUserId?: string,
     note?: string
   ) => {
-    if (!userId) return;
+    if (!userId) throw new Error('User not authenticated');
 
     if (getClientAuthStack() === 'v2') {
       if (!groupId) {
@@ -565,8 +538,12 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
         throw new Error(message);
       }
 
+      const payload = await response.json() as { status?: RsvpStatus };
+      if (!payload.status || !['attending', 'maybe', 'declined', 'waitlisted'].includes(payload.status)) {
+        throw new Error('Invalid RSVP response');
+      }
       await fetchData();
-      return;
+      return payload.status;
     }
 
     // Use targetUserId if provided (admin responding on behalf), otherwise use current user
@@ -644,6 +621,18 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
     await fetchEvents();
   };
 
+  const removeGuestRsvp = async (eventId: string, guestId: string) => {
+    if (!groupId || getClientAuthStack() !== 'v2') throw new Error('Guest removal requires the event API');
+    const response = await fetch('/api/group/events', { method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'remove_guest_rsvp', group_id: groupId, event_id: eventId, guest_id: guestId }) });
+    if (!response.ok) {
+      const payload = await response.json() as { error?: string };
+      throw new Error(payload.error || 'Failed to remove guest RSVP');
+    }
+    await fetchData();
+  };
+
   // Create announcement
   const createAnnouncement = async (
     announcement: Omit<Announcement, 'id' | 'created_at' | 'updated_at'>,
@@ -671,6 +660,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
       }
 
       const payload = await response.json() as { announcement: Announcement };
+      if (!payload.announcement?.id) throw new Error('Invalid announcement response');
       if (sendDiscordNotification) await notifySaved(payload.announcement.id, true);
       await fetchData();
       return;
@@ -699,6 +689,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
         throw new Error('Missing group id');
       }
 
+      const { created_by: _creator, group_id: _group, ...editable } = updates;
       const response = await fetch('/api/group/events', {
         method: 'POST',
         credentials: 'include',
@@ -709,7 +700,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
           action: 'update_announcement',
           group_id: groupId,
           id,
-          updates,
+          updates: editable,
         }),
       });
 
@@ -794,6 +785,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
     deleteEvent,
     setRsvp,
     removeRsvp,
+    removeGuestRsvp,
     createAnnouncement,
     updateAnnouncement,
     deleteAnnouncement,

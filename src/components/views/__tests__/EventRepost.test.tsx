@@ -5,6 +5,7 @@ import type { EventWithRsvps } from '@/lib/events';
 import { postEventNotification } from '@/lib/webhookClient';
 
 jest.mock('@/lib/webhookClient', () => ({ postEventNotification: jest.fn() }));
+jest.mock('@/lib/actions/anonymous-guest-rsvp', () => ({ submitAnonymousGuestRsvp: jest.fn() }));
 jest.mock('@/components/ui/ConfirmDialog', () => ({ ConfirmDialog: () => null }));
 jest.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ showToast: mockShowToast }) }));
 jest.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (key: string) => key }) }));

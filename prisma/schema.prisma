@@ -569,6 +569,7 @@ model event_rsvps {
   status       rsvp_status? @default(attending)
   note         String?
   responded_at DateTime?    @default(now()) @db.Timestamptz(6)
+  waitlisted_at DateTime?   @db.Timestamptz(6)
   role         String?
   members      members?     @relation(fields: [character_id], references: [id], onUpdate: NoAction)
   events       events       @relation(fields: [event_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
@@ -812,6 +813,7 @@ model group_permission_overrides {
   guild_bank_withdraw       Boolean?  @default(false)
   guild_bank_deposit        Boolean?  @default(true)
   guild_bank_view_history   Boolean?  @default(false)
+  guild_bank_manage         Boolean?
   events_create             Boolean?  @default(false)
   events_read               Boolean?  @default(true)
   events_edit_own           Boolean?  @default(false)
@@ -819,6 +821,7 @@ model group_permission_overrides {
   events_delete_own         Boolean?  @default(false)
   events_delete_any         Boolean?  @default(false)
   events_rsvp               Boolean?  @default(true)
+  events_manage_rsvps       Boolean?
   parties_create            Boolean?  @default(false)
   parties_read              Boolean?  @default(true)
   parties_edit_own          Boolean?  @default(false)
@@ -961,6 +964,7 @@ model guest_event_rsvps {
   updated_at      DateTime? @default(now()) @db.Timestamptz(6)
   guest_email     String?   @db.VarChar(255)
   status          String?   @default("attending") @db.VarChar(20)
+  waitlisted_at   DateTime? @db.Timestamptz(6)
   groups          groups?   @relation(fields: [allied_group_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   events          events    @relation(fields: [event_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
@@ -1705,6 +1709,7 @@ enum rsvp_status {
   attending
   maybe
   declined
+  waitlisted
 
   @@schema("public")
 }

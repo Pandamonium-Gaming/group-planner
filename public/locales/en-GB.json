@@ -1,4 +1,12 @@
 {
+  "eventWaitlist": {
+    "title": "Waitlist",
+    "joined": "Added to the waitlist. You will be promoted automatically when a matching slot opens.",
+    "join": "Join waitlist",
+    "withdraw": "Withdraw signup",
+    "removeGuest": "Remove guest",
+    "saved": "Signup updated"
+  },
   "groupSettingsTabs": {
     "title": "Group settings sections",
     "general": "General",
@@ -1189,6 +1197,10 @@
     "events_delete_any": {
       "name": "Delete Any Event",
       "description": "Delete other members' events"
+    },
+    "events_manage_rsvps": {
+      "name": "Manage event RSVPs",
+      "description": "Respond on behalf of members and remove guest signups"
     },
     "events_rsvp": {
       "name": "RSVP to Events",

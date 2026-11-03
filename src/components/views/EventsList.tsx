@@ -27,7 +27,8 @@ interface EventsListProps {
   onUpdateEvent: (id: string, updates: Partial<EventWithRsvps>) => Promise<void>;
   onCancelEvent: (id: string) => Promise<void>;
   onDeleteEvent: (id: string) => Promise<void>;
-  onRsvp: (eventId: string, status: RsvpStatus, role?: EventRole | null, characterId?: string, targetUserId?: string) => Promise<void>;
+  onRsvp: (eventId: string, status: RsvpStatus, role?: EventRole | null, characterId?: string, targetUserId?: string) => Promise<RsvpStatus | void>;
+  onRemoveGuest?: (eventId: string, guestId: string) => Promise<void>;
   onCreateAnnouncement: (announcement: Omit<Announcement, 'id' | 'created_at' | 'updated_at'>, sendDiscordNotification: boolean) => Promise<void>;
   onUpdateAnnouncement: (id: string, updates: Partial<Announcement>) => Promise<void>;
   onDeleteAnnouncement: (id: string) => Promise<void>;
@@ -47,6 +48,7 @@ export function EventsList({
   onCancelEvent,
   onDeleteEvent,
   onRsvp,
+  onRemoveGuest,
   onCreateAnnouncement,
   onUpdateAnnouncement,
   onDeleteAnnouncement,
@@ -285,6 +287,7 @@ export function EventsList({
               userId={userId}
               characters={characters}
               onRsvp={(status, role, characterId, targetUserId) => onRsvp(event.id, status, role, characterId, targetUserId)}
+              onRemoveGuest={onRemoveGuest ? guestId => onRemoveGuest(event.id, guestId) : undefined}
               onEdit={(canEditAnyEvent || (canEditOwnEvent && event.created_by === userId)) ? () => setEditingEvent(event) : undefined}
               onCancel={canDeleteAnyEvent ? () => onCancelEvent(event.id) : undefined}
               onDelete={(canDeleteAnyEvent || (canDeleteOwnEvent && event.created_by === userId)) ? () => onDeleteEvent(event.id) : undefined}
@@ -342,4 +345,3 @@ export function EventsList({
     </div>
   );
 }
-

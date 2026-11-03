@@ -1,4 +1,12 @@
 {
+  "eventWaitlist": {
+    "title": "Wachtlijst",
+    "joined": "Je staat op de wachtlijst. Je wordt automatisch toegevoegd zodra er een passende plek vrijkomt.",
+    "join": "Op de wachtlijst",
+    "withdraw": "Inschrijving intrekken",
+    "removeGuest": "Gast verwijderen",
+    "saved": "Inschrijving bijgewerkt"
+  },
   "groupSettingsTabs": {
     "title": "Onderdelen van groepsinstellingen",
     "general": "Algemeen",
@@ -1189,6 +1197,10 @@
     "events_delete_any": {
       "name": "Elk evenement verwijderen",
       "description": "Evenementen van andere leden verwijderen"
+    },
+    "events_manage_rsvps": {
+      "name": "Evenementinschrijvingen beheren",
+      "description": "Namens leden reageren en gastinschrijvingen verwijderen"
     },
     "events_rsvp": {
       "name": "RSVP op evenementen",

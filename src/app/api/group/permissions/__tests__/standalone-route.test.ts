@@ -1,0 +1,59 @@
+/** @jest-environment node */
+import { NextRequest } from 'next/server';
+import { GET, POST } from '../route';
+import { getPrisma } from '@/server/data/prisma';
+import { createClient } from '@supabase/supabase-js';
+jest.mock('next/server', () => ({
+  NextResponse: { json: (body: unknown, init?: ResponseInit) => ({ status: init?.status ?? 200, json: async () => body }) },
+}));
+jest.mock('@/auth', () => ({ auth: jest.fn() }));
+jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
+jest.mock('@/server/data/prisma', () => ({ getPrisma: jest.fn() }));
+const { auth } = jest.requireMock('@/auth') as { auth: jest.Mock };
+const id = '11111111-1111-1111-1111-111111111111';
+const backend = process.env.APP_DATA_BACKEND;
+const tx = { $queryRaw: jest.fn().mockResolvedValue([]), group_members: { findUnique: jest.fn() },
+  group_permission_overrides: { findMany: jest.fn(), upsert: jest.fn() } };
+const transaction = jest.fn(async (callback: (database: typeof tx) => Promise<unknown>) => callback(tx));
+const request = (rolePermissions: unknown) => ({ nextUrl: new URL(`http://localhost/api/group/permissions?group_id=${id}`),
+  json: async () => ({ groupId: id, rolePermissions }) }) as unknown as NextRequest;
+beforeEach(() => {
+  jest.clearAllMocks();
+  process.env.APP_DATA_BACKEND = 'postgres';
+  auth.mockResolvedValue({ user: { id } });
+  tx.group_members.findUnique.mockResolvedValue({ role: 'admin' });
+  tx.group_permission_overrides.findMany.mockResolvedValue([]);
+  const { getPrisma: mockGet } = jest.requireMock('@/server/data/prisma') as { getPrisma: jest.Mock };
+  mockGet.mockReturnValue({ $transaction: transaction });
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => {
+  if (backend === undefined) delete process.env.APP_DATA_BACKEND;
+  else process.env.APP_DATA_BACKEND = backend;
+  jest.restoreAllMocks();
+});
+it('persists dedicated permission booleans transactionally and supports standalone reads', async () => {
+  const response = await POST(request({ member: { events_manage_rsvps: true }, officer: { events_manage_rsvps: false } }));
+  expect(response.status).toBe(200);
+  expect(tx.group_permission_overrides.upsert).toHaveBeenCalledTimes(2);
+  expect(tx.group_permission_overrides.upsert.mock.calls[0][0]).toMatchObject({
+    create: { group_id: id, role: 'member', events_manage_rsvps: true, events_read: true, events_rsvp: true, characters_create: true },
+    update: { events_manage_rsvps: true },
+  });
+  expect((await GET(request({}))).status).toBe(200);
+  expect(getPrisma).toHaveBeenCalled();
+  expect(createClient).not.toHaveBeenCalled();
+});
+it('requires signed admin membership for writes, forbids immutable/unknown roles and malformed values', async () => {
+  auth.mockResolvedValue(null);
+  expect((await POST(request({ member: {} }))).status).toBe(401);
+  auth.mockResolvedValue({ user: { id } });
+  tx.group_members.findUnique.mockResolvedValue({ role: 'officer' });
+  expect((await POST(request({ member: {} }))).status).toBe(403);
+  tx.group_members.findUnique.mockResolvedValue({ role: 'admin' });
+  for (const data of [{ bad: {} }, { member: { unknown: true } }, { trial: { events_manage_rsvps: 'yes' } },
+    { pending: { events_manage_rsvps: true } }, { admin: { events_manage_rsvps: false } }]) {
+    expect((await POST(request(data))).status).toBe(400);
+  }
+  expect(tx.group_permission_overrides.upsert).not.toHaveBeenCalled();
+});

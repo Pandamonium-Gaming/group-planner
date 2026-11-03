@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { GroupRole } from '@/lib/permissions';
 import { auth } from '@/auth';
+import { getDataBackend } from '@/server/data/backend';
+import { standaloneOverrideRequest } from '@/server/permissions/override-route';
 
 interface PostgrestErrorWithDetails {
   code?: string;
@@ -48,6 +50,7 @@ export type PermissionOverrides = {
   events_delete_own: boolean;
   events_delete_any: boolean;
   events_rsvp: boolean;
+  events_manage_rsvps: boolean | null;
   parties_create: boolean;
   parties_read: boolean;
   parties_edit_own: boolean;
@@ -100,6 +103,7 @@ async function resolveRequestUserId(request: NextRequest): Promise<string | null
 
 // GET: Fetch permission overrides for a group
 export async function GET(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneOverrideRequest(request);
   const { searchParams } = new URL(request.url);
   const groupId = searchParams.get('group_id');
 
@@ -159,6 +163,7 @@ export async function GET(request: NextRequest) {
 
 // POST: Save permission overrides for a group
 export async function POST(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneOverrideRequest(request, true);
   try {
     const body = await request.json();
     const { groupId, rolePermissions } = body;
@@ -252,4 +257,3 @@ export async function POST(request: NextRequest) {
     }, { status: 500 });
   }
 }
-

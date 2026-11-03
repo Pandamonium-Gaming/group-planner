@@ -5,6 +5,7 @@ import { Users, X } from 'lucide-react';
 import { useToast } from '@/contexts/ToastContext';
 import { submitGuestRsvp } from '@/lib/actions/guest-rsvp';
 import { EventRole, EVENT_ROLES } from '@/lib/events';
+import { useLanguage } from '@/contexts/LanguageContext';
 
 interface GuestSignupFormProps {
   eventId: string;
@@ -14,6 +15,7 @@ interface GuestSignupFormProps {
 
 export function GuestSignupForm({ eventId, alliedClanId, onSuccess }: GuestSignupFormProps) {
   const { success, error } = useToast();
+  const { t } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({
@@ -48,7 +50,7 @@ export function GuestSignupForm({ eventId, alliedClanId, onSuccess }: GuestSignu
       if ('error' in result) {
         error(result.error || 'Unknown error occurred');
       } else {
-        success(`${formData.guestName} has been added to the event!`);
+        success(result.data?.status === 'waitlisted' ? t('eventWaitlist.joined') : `${formData.guestName} has been added to the event!`);
         setFormData({ guestName: '', classId: '', role: 'ranged_dps' });
         setIsOpen(false);
         onSuccess();
@@ -154,4 +156,3 @@ export function GuestSignupForm({ eventId, alliedClanId, onSuccess }: GuestSignu
     </div>
   );
 }
-

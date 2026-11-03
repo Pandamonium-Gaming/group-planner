@@ -5,9 +5,10 @@ import Link from 'next/link';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useToast } from '@/contexts/ToastContext';
 import { supabase } from '@/lib/supabase';
-import { EventWithRsvps } from '@/lib/events';
+import { EventWithRsvps, Event, EventRsvp, GuestEventRsvp, withEventRoster } from '@/lib/events';
 import { EventCard } from '@/components/views/EventCard';
 import { Calendar, ChevronLeft, Users } from 'lucide-react';
+import { getClientAuthStack } from '@/lib/authStack';
 
 interface PublicClanEventsViewProps {
   groupId: string;
@@ -24,6 +25,14 @@ export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicCl
   const fetchPublicEvents = async () => {
     try {
       setLoading(true);
+      if (getClientAuthStack() === 'v2') {
+        const response = await fetch(`/api/events/public?group_id=${encodeURIComponent(groupId)}`, { cache: 'no-store' });
+        if (!response.ok) throw new Error(`Failed to load public events (${response.status})`);
+        const payload = await response.json() as { events?: (Event & { event_rsvps?: EventRsvp[]; guest_event_rsvps?: GuestEventRsvp[] })[] };
+        if (!Array.isArray(payload.events)) throw new Error('Invalid public event response');
+        setEvents(payload.events.map(event => withEventRoster(event)));
+        return;
+      }
       const { data, error } = await supabase
         .from('events')
         .select(
@@ -94,6 +103,7 @@ export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicCl
       setEvents(eventsWithCounts);
     } catch (err) {
       console.error('Error fetching public events:', err);
+      setEvents([]);
       showError('Failed to load events');
     } finally {
       setLoading(false);
@@ -174,6 +184,7 @@ export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicCl
                 // Public events don't support member RSVP, only guest signup
               }}
               isPublicView={true}
+              onGuestSignup={fetchPublicEvents}
             />
           ))}
         </div>
@@ -181,4 +192,3 @@ export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicCl
     </div>
   );
 }
-
