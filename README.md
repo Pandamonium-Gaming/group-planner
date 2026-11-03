@@ -657,6 +657,10 @@ Members can view their own summaries, while group activity and alert
 acknowledgement are restricted to Admins and Officers. Activity entries and
 character ownership are attributed to the signed-in account.
 
+Freehold and building reads and mutations use signed PostgreSQL APIs as well.
+Owners and group Officers/Admins can manage records; freehold and owner
+character IDs are checked against the selected group.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,

@@ -248,6 +248,9 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
 * Activity summaries, activity logging and inactivity-alert acknowledgement now
   use signed PostgreSQL APIs. Members can read their own summary; Admins and
   Officers can read group activity and manage scoped alerts.
+* Freehold and building reads/mutations now use signed PostgreSQL APIs. Owners
+  and group Officers/Admins can manage records; mutations validate group and
+  owner-character scope.
 * A forward standalone migration moves loaner cleanup to AFTER DELETE, covering
   character/group cascades and shared loaners in real PostgreSQL tests.
   Ship maintenance is disabled by default and requires explicit enablement plus
