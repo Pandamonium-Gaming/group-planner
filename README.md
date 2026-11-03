@@ -608,6 +608,16 @@ run, with current permission behavior tested on the migrated synthetic database.
 Event consumers show failures without remote retries. Discord notification
 delivery remains separate, unconverted work; do not start the mixed runtime.
 
+Administrator character export/import now also uses the standalone PostgreSQL
+backend. Exports retain the 1,000-character and 2 MB limits. Imports validate the
+versioned file, require an explicit `IMPORT` confirmation, resolve owners by
+Discord ID only among approved members of the destination group, and warn when
+an owner cannot be linked. The database preview token covers the imported data,
+owner mapping and current destination roster; stale previews reject the import.
+All character, profession and ship changes apply atomically. Only signed group
+admins can export or import, and archived destination games cannot be imported
+into. The legacy Supabase path remains only for the v1 compatibility branch.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,

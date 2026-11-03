@@ -271,6 +271,10 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   The pristine mirror is unchanged; its checker reports unavailable
   current-schema permission parity explicitly rather than migrating it.
   Discord delivery remains unconverted and no app or workers have been started.
+* Administrator character transfer now uses signed standalone PostgreSQL
+  authorization and the preserved database preview/import transaction. Export
+  size/row limits, owner mapping, stale previews, archived-game denial and
+  atomic child reconciliation are covered by isolated validation tests.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.
