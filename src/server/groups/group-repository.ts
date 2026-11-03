@@ -26,3 +26,22 @@ export async function listStandalonePublicGroups() {
     orderBy: { name: 'asc' },
   });
 }
+
+export async function listStandaloneUserGroups(userId: string) {
+  const memberships = await getPrisma().group_members.findMany({
+    where: { user_id: userId, role: { not: 'pending' } },
+    select: {
+      role: true,
+      is_creator: true,
+      groups: { select: { id: true, slug: true, name: true, group_icon_url: true } },
+    },
+  });
+  return memberships.flatMap(({ role, is_creator, groups }) => groups ? [{
+    id: groups.id,
+    slug: groups.slug,
+    name: groups.name,
+    role,
+    isCreator: is_creator ?? false,
+    group_icon_url: groups.group_icon_url,
+  }] : []);
+}

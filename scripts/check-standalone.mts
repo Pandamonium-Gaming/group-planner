@@ -22,6 +22,7 @@ async function run() {
     ['--import', 'tsx', '--test',
       resolve(root, 'scripts', '__tests__', 'rehearse-postgres.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-auth.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'standalone-discovery.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-members.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-ships.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-builds.test.mts'),

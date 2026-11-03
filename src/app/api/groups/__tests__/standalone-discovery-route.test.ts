@@ -2,13 +2,14 @@
 import { NextRequest } from 'next/server';
 import { GET as getBySlug } from '../by-slug/route';
 import { GET as getPublic } from '../public/route';
+import { GET as getMine } from '../mine/route';
 import { auth } from '@/auth';
-import { findStandaloneGroupBySlug, listStandalonePublicGroups } from '@/server/groups/group-repository';
+import { findStandaloneGroupBySlug, listStandalonePublicGroups, listStandaloneUserGroups } from '@/server/groups/group-repository';
 import { createClient } from '@supabase/supabase-js';
 
 jest.mock('@/auth', () => ({ auth: jest.fn() }));
 jest.mock('@/server/groups/group-repository', () => ({
-  findStandaloneGroupBySlug: jest.fn(), listStandalonePublicGroups: jest.fn(),
+  findStandaloneGroupBySlug: jest.fn(), listStandalonePublicGroups: jest.fn(), listStandaloneUserGroups: jest.fn(),
 }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
 
@@ -46,6 +47,30 @@ it('lists public groups without requiring a session or remote credentials', asyn
   expect(await response.json()).toMatchObject({ groups: [{ slug: 'example' }] });
   expect(auth).not.toHaveBeenCalled();
   expect(createClient).not.toHaveBeenCalled();
+});
+
+it('lists approved groups for the signed-in user from PostgreSQL only', async () => {
+  jest.mocked(auth).mockResolvedValue({ user: { id: 'local-user', discordId: null }, expires: '2099-01-01' });
+  jest.mocked(listStandaloneUserGroups).mockResolvedValue([{
+    id: 'group-1', slug: 'example', name: 'Example', role: 'member', isCreator: false, group_icon_url: null,
+  }]);
+  const response = await getMine();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ groups: [{ slug: 'example', role: 'member' }] });
+  expect(listStandaloneUserGroups).toHaveBeenCalledWith('local-user');
+  expect(createClient).not.toHaveBeenCalled();
+});
+
+it('rejects anonymous user group listings and reports local lookup failures', async () => {
+  expect((await getMine()).status).toBe(401);
+  jest.mocked(auth).mockResolvedValue({ user: { id: 'local-user', discordId: null }, expires: '2099-01-01' });
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    jest.mocked(listStandaloneUserGroups).mockRejectedValueOnce(new Error('Local database unavailable'));
+    expect((await getMine()).status).toBe(500);
+    expect(log).toHaveBeenCalled();
+    expect(createClient).not.toHaveBeenCalled();
+  } finally { log.mockRestore(); }
 });
 
 it('returns an explicit failure instead of falling back to Supabase or an empty success', async () => {

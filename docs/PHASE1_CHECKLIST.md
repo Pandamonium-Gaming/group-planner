@@ -289,6 +289,9 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   retry/uncertain-delivery behavior. Local worker integration tests stub all
   network delivery. Interactive webhook sends and metadata-only logs also use
   PostgreSQL in standalone mode; no cron or worker was started.
+* The signed-in home page now loads approved group memberships from a signed
+  PostgreSQL endpoint. Pending memberships remain excluded and creator/role
+  metadata is preserved.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.
@@ -299,7 +302,7 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
 * Real PostgreSQL integration checks cover new/existing identities, permissions
   and immediate database-session revocation with Supabase credentials absent.
 * **Still blocking app cutover:** remaining Supabase browser/server data paths,
-  game webhook configuration, storage/asset migration, realtime subscriptions,
+  storage/asset migration, realtime subscriptions,
   other background workers, operational tooling and complete interactive
   OAuth/feature parity. The local foundation is not a working full-app Supabase
   replacement yet.

@@ -8,7 +8,7 @@ import { useAuthContext } from '@/components/auth/AuthProvider';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { InlineFooter } from '@/components/layout/Footer';
 import { getUserGroups } from '@/lib/auth';
-import { supabase } from '@/lib/supabase';
+import { getClientAuthStack } from '@/lib/authStack';
 
 import { LandingHero } from '@/components/landing/LandingHero';
 import { LandingClanForm } from '@/components/forms/LandingClanForm';
@@ -52,7 +52,17 @@ export default function Home() {
       
       setClansLoading(true);
       try {
-        const clans = await getUserGroups(user.id);
+        const clans = getClientAuthStack() === 'v2'
+          ? await (async () => {
+            const response = await fetch('/api/groups/mine', { credentials: 'include', cache: 'no-store' });
+            if (!response.ok) {
+              const payload = (await response.json().catch(() => ({}))) as { error?: string };
+              throw new Error(payload.error || `Failed to load user groups (${response.status})`);
+            }
+            const payload = await response.json() as { groups?: UserClan[] };
+            return payload.groups || [];
+          })()
+          : await getUserGroups(user.id);
         setUserClans(clans as UserClan[]);
       } catch (err) {
         console.error('Error fetching user groups:', err);
@@ -307,4 +317,3 @@ export default function Home() {
     </div>
   );
 }
-

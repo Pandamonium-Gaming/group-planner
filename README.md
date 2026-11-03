@@ -637,7 +637,11 @@ administrator allowlist, group settings remain Admin-only, webhook URLs are
 never returned to clients, and preference changes retain their audit records
 and disabled-category queue handling. The delivery worker uses PostgreSQL in
 standalone mode; its cron was not started during local validation. Other
-application-triggered webhook delivery endpoints remain on the legacy path.
+interactive webhook sends and metadata-only delivery-log reads also use
+PostgreSQL in standalone mode; all Discord requests in local tests are stubbed.
+The signed-in home page loads approved group memberships from the app-owned
+`/api/groups/mine` endpoint in standalone mode; pending group requests are not
+included.
 
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
