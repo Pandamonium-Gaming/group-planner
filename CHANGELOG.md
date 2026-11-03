@@ -4,6 +4,7 @@
 
 ### Added
 
+* Added standalone PostgreSQL build creation, editing, deletion, copying, likes and threaded comments. Public/private visibility and the original Member/Officer/Admin group-build policy are enforced on every operation; likes and copy counts are transactional.
 * Added standalone PostgreSQL ship overviews, authorized hangar add/remove operations and atomic subscriber tier/perk reconciliation. Missing monthly data rejects subscriber changes without partial saves; standalone ship maintenance is disabled by default and requires explicit enablement plus cron authentication.
 * Added standalone PostgreSQL membership applications, approval and role management, character CRUD, profession ranks and game configuration, with signed-session authorization and transactional main-character/rank updates. Local integration tests cover role overrides, cross-group denial, rollback and concurrent mains; subscriber ship changes remain explicitly unavailable in standalone mode.
 * Added an explicitly selected, read-only production application-data snapshot for isolated local PostgreSQL testing, with exact content validation and a recorded removal of the Supabase auth user foreign key. Production login credentials and sessions are not copied.
@@ -55,6 +56,7 @@
 
 ### Fixed
 
+* Fixed v2 build collections using legacy group IDs and treating every named creator as the current user. Build API failures now clear stale results without remote retries, and build creation/like/copy errors stay visible in the library.
 * Fixed standalone character/group deletion failing when pledged ships and their loaners cascade together, using a forward migration that defers loaner cleanup until after pledge deletion. Removed v2 ship overview and subscriber resync fallbacks to remote Supabase.
 * Made auth v2 reject unresolved application identities instead of falling back to an unrelated Auth.js user ID; standalone mode requires database sessions and a configured secret.
 * Fixed Trial members being unable to save characters because the character read policy rejected newly inserted rows. Migration 018 aligns character visibility with approved roles; failed character saves now remain in the form instead of replacing the group page with a connection error.

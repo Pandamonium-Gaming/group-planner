@@ -46,8 +46,9 @@ export function useBuilds(groupId: string | null): UseBuildsReturn {
   const [builds, setBuilds] = useState<BuildWithDetails[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
-  const canUseV2Api = getClientAuthStack() === 'v2' && typeof fetch === 'function';
+  const canUseV2Api = getClientAuthStack() === 'v2';
 
   const callBuildsApi = useCallback(
     async <T>(
@@ -124,13 +125,15 @@ export function useBuilds(groupId: string | null): UseBuildsReturn {
     try {
       if (canUseV2Api) {
         const query = groupId ? `?group_id=${encodeURIComponent(groupId)}` : '';
-        const payload = await callBuildsApi<{ builds: BuildWithDetails[] }>(
+        const payload = await callBuildsApi<{ builds: BuildWithDetails[]; current_user_id: string | null }>(
           `/api/group/builds${query}`,
           { method: 'GET' },
           'Failed to load builds'
         );
 
-        setBuilds(payload.builds || []);
+        if (!Array.isArray(payload.builds)) throw new Error('Invalid builds response');
+        setBuilds(payload.builds);
+        setCurrentUserId(payload.current_user_id);
         return;
       }
 
@@ -177,6 +180,10 @@ export function useBuilds(groupId: string | null): UseBuildsReturn {
       setBuilds(transformed);
     } catch (err) {
       console.error('Error fetching builds:', err);
+      if (canUseV2Api) {
+        setBuilds([]);
+        setCurrentUserId(null);
+      }
       setError(err instanceof Error ? err.message : 'Failed to load builds');
     } finally {
       setLoading(false);
@@ -191,8 +198,8 @@ export function useBuilds(groupId: string | null): UseBuildsReturn {
     return () => clearTimeout(timerId);
   }, [fetchData]);
 
-  const myBuilds = builds.filter((b) => b.visibility === 'private' || b.creator);
-  const guildBuilds = builds.filter((b) => b.visibility === 'guild' && b.clan_id === groupId);
+  const myBuilds = builds.filter((b) => canUseV2Api ? b.created_by === currentUserId : b.visibility === 'private' || b.creator);
+  const guildBuilds = builds.filter((b) => b.visibility === 'guild' && (b.group_id ?? b.clan_id) === groupId);
   const publicBuilds = builds.filter((b) => b.visibility === 'public');
 
   const createBuild = async (data: BuildData): Promise<string> => {
@@ -456,7 +463,8 @@ export function useBuilds(groupId: string | null): UseBuildsReturn {
         { method: 'GET' },
         'Failed to load comments'
       );
-      return payload.comments || [];
+      if (!Array.isArray(payload.comments)) throw new Error('Invalid comments response');
+      return payload.comments;
     }
 
     const { data, error: fetchError } = await supabase
@@ -494,4 +502,3 @@ export function useBuilds(groupId: string | null): UseBuildsReturn {
     refresh: fetchData,
   };
 }
-

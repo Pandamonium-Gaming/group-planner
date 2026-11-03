@@ -22,7 +22,8 @@ async function run() {
       resolve(root, 'scripts', '__tests__', 'rehearse-postgres.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-auth.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-members.test.mts'),
-      resolve(root, 'scripts', '__tests__', 'standalone-ships.test.mts')],
+      resolve(root, 'scripts', '__tests__', 'standalone-ships.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'standalone-builds.test.mts')],
   ]) {
     const result = spawnSync(process.execPath, args, { cwd: root, env: environment, stdio: 'inherit' });
     if (result.error || result.status !== 0) throw new Error('Standalone validation failed');

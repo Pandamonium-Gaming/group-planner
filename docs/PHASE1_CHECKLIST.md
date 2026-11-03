@@ -235,6 +235,13 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
 * Standalone ship add/remove operations enforce the configured minimum role and
   saved permissions. Subscriber changes and monthly reconciliation are atomic;
   missing monthly data rejects changes without deleting existing perks.
+* Build CRUD, copying, likes and threaded comments now use standalone PostgreSQL.
+  Public/private visibility and the original Member/Officer/Admin group-build
+  policy are enforced for reads and interactions. Local tests cover forged
+  ownership, hidden sources, cross-build replies, idempotent/concurrent counters,
+  database rollback and cascading deletion. The v2 library has no remote retry.
+  Trials can create private/public builds and private copies, but cannot publish
+  or browse other users' group-only builds.
 * A forward standalone migration moves loaner cleanup to AFTER DELETE, covering
   character/group cascades and shared loaners in real PostgreSQL tests.
   Ship maintenance is disabled by default and requires explicit enablement plus

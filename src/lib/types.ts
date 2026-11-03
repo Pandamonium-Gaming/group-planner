@@ -892,6 +892,7 @@ export type BuildVisibility = 'private' | 'guild' | 'public';
 export interface Build {
   id: string;
   created_by: string;
+  group_id?: string | null;
   clan_id?: string;
   name: string;
   description?: string;

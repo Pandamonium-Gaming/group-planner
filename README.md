@@ -554,6 +554,19 @@ Game configuration reads and administrator add/remove/archive operations also
 use PostgreSQL. The v2 hooks do not retry failed operations against Supabase.
 Pending applicants can read their own status without private roster access.
 
+The build library now uses standalone PostgreSQL for reads, create/update/delete,
+copying, likes and threaded comments. Public builds are readable anonymously;
+private builds belong to their creator; group-only builds require Member,
+Officer or Admin membership (Trials and pending applicants are excluded).
+Only the creator can edit/delete a build. Copy/like/comment operations check
+source visibility, and comment parents must belong to the same build.
+Copies are private and require approved membership in any destination group.
+Trials may create private/public group-associated builds and private copies,
+but cannot publish or browse other users' group-only builds.
+Like requests are idempotent, and like/copy counts update transactionally.
+The v2 library uses signed identity and current group IDs for its collections,
+shows mutation errors and never retries failed requests against Supabase.
+
 Star Citizen ship overviews and add/remove operations now use PostgreSQL too.
 Mutations require the configured minimum ship role (Member by default) **and**
 the saved ship permissions. Officers cannot manage peer/administrator ships.
