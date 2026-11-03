@@ -1,11 +1,33 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
+import { auth } from '@/auth';
+import { getDataBackend } from '@/server/data/backend';
+import { MemberRequestError } from '@/server/groups/member-request';
+import { readStandaloneAchievements, syncStandaloneAchievements, updateStandaloneAchievementProgress } from '@/server/groups/achievement-service';
 
 // Supabase client with service role for accurate counts
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co',
-  process.env.SUPABASE_SERVICE_ROLE_KEY || 'placeholder-key'
-);
+function getSupabaseAdmin() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error('Server missing Supabase service credentials');
+  return createClient(url, key);
+}
+
+export async function GET(request: NextRequest) {
+  if (getDataBackend() !== 'postgres') {
+    return NextResponse.json({ error: 'Standalone achievements are unavailable on this backend' }, { status: 501 });
+  }
+  try {
+    const userId = (await auth())?.user?.id;
+    if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const groupId = request.nextUrl.searchParams.get('group_id') ?? '';
+    return NextResponse.json(await readStandaloneAchievements(userId, groupId));
+  } catch (error) {
+    console.error('[achievements] Standalone read failed:', error);
+    return NextResponse.json({ error: error instanceof MemberRequestError ? error.message : 'Failed to load achievements' },
+      { status: error instanceof MemberRequestError ? error.status : 500 });
+  }
+}
 
 interface AchievementProgress {
   achievement_id: string;
@@ -23,7 +45,7 @@ async function calculateAchievementProgress(
       minRank: number,
       countAll: boolean = false
     ): Promise<number> {
-      const { data: characters } = await supabaseAdmin
+      const { data: characters } = await getSupabaseAdmin()
         .from('characters')
         .select('id, professions')
         .eq('group_id', groupId);
@@ -79,7 +101,7 @@ async function calculateAchievementProgress(
     const calculations: Record<string, () => Promise<number>> = {
       // Milestone achievements - based on member count
       'member_count': async () => {
-        const { count } = await supabaseAdmin
+        const { count } = await getSupabaseAdmin()
           .from('group_members')
           .select('id', { count: 'exact', head: true })
           .eq('group_id', groupId);
@@ -88,7 +110,7 @@ async function calculateAchievementProgress(
 
       // PvP achievements - based on siege wins
       'siege_wins': async () => {
-        const { data: sieges } = await supabaseAdmin
+        const { data: sieges } = await getSupabaseAdmin()
           .from('siege_events')
           .select('id')
           .eq('group_id', groupId)
@@ -99,7 +121,7 @@ async function calculateAchievementProgress(
       // Economy achievements
       'bank_deposits': async () => {
         // First get the bank for this clan
-        const { data: bank } = await supabaseAdmin
+        const { data: bank } = await getSupabaseAdmin()
           .from('guild_banks')
           .select('id')
           .eq('group_id', groupId)
@@ -109,7 +131,7 @@ async function calculateAchievementProgress(
           return 0;
         }
 
-        const { count } = await supabaseAdmin
+        const { count } = await getSupabaseAdmin()
           .from('bank_transactions')
           .select('id', { count: 'exact', head: true })
           .eq('bank_id', bank.id)
@@ -118,7 +140,7 @@ async function calculateAchievementProgress(
       },
 
       'caravan_complete': async () => {
-        const { count } = await supabaseAdmin
+        const { count } = await getSupabaseAdmin()
           .from('caravans')
           .select('id', { count: 'exact', head: true })
           .eq('group_id', groupId)
@@ -128,7 +150,7 @@ async function calculateAchievementProgress(
 
       'grandmaster_count': async () => {
         // Get grandmaster count from characters with grandmaster professions
-        const { data: characters } = await supabaseAdmin
+        const { data: characters } = await getSupabaseAdmin()
           .from('characters')
           .select('id, professions')
           .eq('group_id', groupId);
@@ -154,7 +176,7 @@ async function calculateAchievementProgress(
 
       // Community achievements
       'events_hosted': async () => {
-        const { count } = await supabaseAdmin
+        const { count } = await getSupabaseAdmin()
           .from('events')
           .select('id', { count: 'exact', head: true })
           .eq('group_id', groupId);
@@ -165,7 +187,7 @@ async function calculateAchievementProgress(
         const oneWeekAgo = new Date();
         oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
 
-        const { data: activities } = await supabaseAdmin
+        const { data: activities } = await getSupabaseAdmin()
           .from('activity_log')
           .select('user_id')
           .eq('group_id', groupId)
@@ -236,7 +258,7 @@ async function calculateAchievementProgress(
     };
 
     // Fetch all definitions
-    const { data: definitions } = await supabaseAdmin
+    const { data: definitions } = await getSupabaseAdmin()
       .from('achievement_definitions')
       .select('id, requirement_type, requirement_value');
 
@@ -274,6 +296,28 @@ async function calculateAchievementProgress(
 }
 
 export async function POST(request: NextRequest) {
+  if (getDataBackend() === 'postgres') {
+    try {
+      const userId = (await auth())?.user?.id;
+      if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      let payload: unknown;
+      try { payload = await request.json(); } catch { throw new MemberRequestError(400, 'Invalid JSON body'); }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new MemberRequestError(400, 'Expected an object');
+      const body = payload as Record<string, unknown>;
+      const groupId = body.group_id ?? body.clanId;
+      if (typeof groupId !== 'string') throw new MemberRequestError(400, 'Missing group_id');
+      if (!body.action || body.action === 'sync') return NextResponse.json(await syncStandaloneAchievements(userId, groupId));
+      if (body.action === 'update_progress') {
+        return NextResponse.json(await updateStandaloneAchievementProgress(userId, groupId,
+          typeof body.achievement_id === 'string' ? body.achievement_id : '', body.value));
+      }
+      throw new MemberRequestError(400, 'Unsupported achievement action');
+    } catch (error) {
+      console.error('[achievements] Standalone mutation failed:', error);
+      return NextResponse.json({ error: error instanceof MemberRequestError ? error.message : 'Achievement update failed' },
+        { status: error instanceof MemberRequestError ? error.status : 500 });
+    }
+  }
   try {
     // Get auth token from header
     const authHeader = request.headers.get('Authorization');
@@ -285,7 +329,7 @@ export async function POST(request: NextRequest) {
     }
 
     const token = authHeader.slice(7);
-    const { data: { user }, error: authError } = await supabaseAdmin.auth.getUser(token);
+    const { data: { user }, error: authError } = await getSupabaseAdmin().auth.getUser(token);
 
     if (authError || !user) {
       return NextResponse.json(
@@ -304,7 +348,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Verify user is admin/officer of the clan
-    const { data: membership } = await supabaseAdmin
+    const { data: membership } = await getSupabaseAdmin()
       .from('group_members')
       .select('role')
       .eq('group_id', groupId)
@@ -323,7 +367,7 @@ export async function POST(request: NextRequest) {
 
     // Upsert achievements with calculated values
     for (const achievement of progress) {
-      const { error: upsertError } = await supabaseAdmin
+      const { error: upsertError } = await getSupabaseAdmin()
         .from('group_achievements')
         .upsert(
           {
@@ -357,4 +401,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-

@@ -618,6 +618,16 @@ All character, profession and ship changes apply atomically. Only signed group
 admins can export or import, and archived destination games cannot be imported
 into. The legacy Supabase path remains only for the v1 compatibility branch.
 
+Achievement definitions and group progress now use standalone PostgreSQL APIs.
+Approved Admins, Officers and Members can read achievements; only Admins and
+Officers can run derived progress sync or edit manual progress. The server
+calculates the existing member, siege, bank deposit, completed caravan, event,
+weekly activity and profession mastery requirements from canonical application
+tables and saves sync results transactionally. Manual updates are bounded
+non-negative integers and attribute first unlocks to the signed account. The v2
+hook clears stale achievement data and reports failed reads; it does not retry
+through Supabase.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,

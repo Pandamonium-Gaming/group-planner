@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { getClientAuthStack } from '@/lib/authStack';
 import {
   ClanAchievementWithDefinition,
   AchievementDefinition,
@@ -36,6 +37,20 @@ export function useAchievements(groupId: string | null): UseAchievementsReturn {
     setError(null);
 
     try {
+      if (getClientAuthStack() === 'v2') {
+        const response = await fetch(`/api/group/achievements/sync?group_id=${encodeURIComponent(groupId)}`, {
+          credentials: 'include', cache: 'no-store',
+        });
+        const payload = await response.json() as { achievements?: ClanAchievementWithDefinition[]; error?: string };
+        if (!response.ok) throw new Error(payload.error || `Failed to load achievements (${response.status})`);
+        if (!Array.isArray(payload.achievements) || payload.achievements.some(row => !row?.definition?.id || !row.achievement_id)) {
+          throw new Error('Invalid achievement response');
+        }
+        setAchievements(payload.achievements);
+        setDefinitions(payload.achievements.map(row => row.definition));
+        return;
+      }
+
       // Fetch all definitions
       const { data: defs, error: defsError } = await supabase
         .from('achievement_definitions')
@@ -85,6 +100,10 @@ export function useAchievements(groupId: string | null): UseAchievementsReturn {
       setAchievements(merged);
     } catch (err) {
       console.error('Error fetching achievements:', err);
+      if (getClientAuthStack() === 'v2') {
+        setAchievements([]);
+        setDefinitions([]);
+      }
       setError(err instanceof Error ? err.message : 'Failed to load achievements');
     } finally {
       setLoading(false);
@@ -115,6 +134,21 @@ export function useAchievements(groupId: string | null): UseAchievementsReturn {
     if (!def) throw new Error('Achievement not found');
 
     const isUnlocked = value >= def.requirement_value;
+    if (getClientAuthStack() === 'v2') {
+      const response = await fetch('/api/group/achievements/sync', {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'update_progress', group_id: groupId, achievement_id: achievementId, value }),
+      });
+      if (!response.ok) {
+        const payload = await response.json() as { error?: string };
+        const message = payload.error || `Failed to update achievement (${response.status})`;
+        setError(message);
+        throw new Error(message);
+      }
+      await fetchData();
+      return;
+    }
+
     const { data: { user } } = await supabase.auth.getUser();
 
     const { error: upsertError } = await supabase
@@ -147,4 +181,3 @@ export function useAchievements(groupId: string | null): UseAchievementsReturn {
     refresh: fetchData,
   };
 }
-

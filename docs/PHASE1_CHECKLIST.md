@@ -275,6 +275,10 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   authorization and the preserved database preview/import transaction. Export
   size/row limits, owner mapping, stale previews, archived-game denial and
   atomic child reconciliation are covered by isolated validation tests.
+* Achievement reads, derived sync and manual progress updates now use signed
+  standalone APIs. Member visibility and Admin/Officer mutation permissions
+  are checked server-side; existing achievement requirement types are computed
+  from PostgreSQL application records.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.
