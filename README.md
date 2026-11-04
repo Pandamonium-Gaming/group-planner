@@ -661,6 +661,11 @@ Freehold and building reads and mutations use signed PostgreSQL APIs as well.
 Owners and group Officers/Admins can manage records; freehold and owner
 character IDs are checked against the selected group.
 
+Caravan events, escort signups and waypoint reads/mutations also use signed
+PostgreSQL APIs. Group members can view caravans, while creators and
+Officers/Admins can manage events and waypoints. Escort signups are restricted
+to the signed-in user's characters in the same group.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,

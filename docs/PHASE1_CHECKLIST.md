@@ -251,6 +251,9 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
 * Freehold and building reads/mutations now use signed PostgreSQL APIs. Owners
   and group Officers/Admins can manage records; mutations validate group and
   owner-character scope.
+* Caravan event, escort and waypoint reads/mutations now use signed PostgreSQL
+  APIs. Group membership, creator/Officer management and escort character
+  ownership are validated server-side.
 * A forward standalone migration moves loaner cleanup to AFTER DELETE, covering
   character/group cascades and shared loaners in real PostgreSQL tests.
   Ship maintenance is disabled by default and requires explicit enablement plus

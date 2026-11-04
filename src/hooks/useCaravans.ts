@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { getClientAuthStack } from '@/lib/authStack';
 import {
   CaravanEventWithDetails,
   CaravanType,
@@ -53,6 +54,25 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
   const [caravans, setCaravans] = useState<CaravanEventWithDetails[]>([]);
   const [loading, setLoading] = useState(() => groupId !== null);
   const [error, setError] = useState<string | null>(null);
+  const canUseV2Api = getClientAuthStack() === 'v2';
+
+  const callApi = useCallback(async (body: Record<string, unknown>) => {
+    const response = await fetch('/api/group/caravans', {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    let payload: unknown;
+    try { payload = await response.json(); } catch { throw new Error('Invalid JSON response from caravan API'); }
+    if (!response.ok) {
+      const message = payload && typeof payload === 'object' && 'error' in payload
+        && typeof payload.error === 'string' ? payload.error : `Caravan request failed (${response.status})`;
+      throw new Error(message);
+    }
+    return payload;
+  }, []);
 
   const fetchData = useCallback(async () => {
     if (!groupId) {
@@ -64,6 +84,24 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
     setError(null);
 
     try {
+      if (canUseV2Api) {
+        const response = await fetch(`/api/group/caravans?group_id=${encodeURIComponent(groupId)}`, {
+          credentials: 'include', cache: 'no-store',
+        });
+        let payload: unknown;
+        try { payload = await response.json(); } catch { throw new Error('Invalid JSON response from caravan API'); }
+        if (!response.ok) {
+          const message = payload && typeof payload === 'object' && 'error' in payload
+            && typeof payload.error === 'string' ? payload.error : `Failed to load caravans (${response.status})`;
+          throw new Error(message);
+        }
+        if (!payload || typeof payload !== 'object' || !('caravans' in payload) || !Array.isArray(payload.caravans)) {
+          throw new Error('Invalid caravan response');
+        }
+        setCaravans(payload.caravans as CaravanEventWithDetails[]);
+        return;
+      }
+
       const { data, error: fetchError } = await supabase
         .from('caravan_events')
         .select(`
@@ -95,7 +133,7 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
     } finally {
       setLoading(false);
     }
-  }, [groupId]);
+  }, [canUseV2Api, groupId]);
 
   useEffect(() => {
     const timerId = setTimeout(() => {
@@ -113,6 +151,15 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
 
   const createCaravan = async (data: CaravanData): Promise<string> => {
     if (!groupId) throw new Error('No clan selected');
+
+    if (canUseV2Api) {
+      const payload = await callApi({ action: 'create_caravan', group_id: groupId, caravan: data });
+      if (!payload || typeof payload !== 'object' || !('id' in payload) || typeof payload.id !== 'string') {
+        throw new Error('Invalid caravan creation response');
+      }
+      await fetchData();
+      return payload.id;
+    }
 
     const { data: { user } } = await supabase.auth.getUser();
     
@@ -135,6 +182,12 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
   };
 
   const updateCaravan = async (id: string, data: Partial<CaravanData>) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'update_caravan', group_id: groupId, caravan_id: id, changes: data });
+      await fetchData();
+      return;
+    }
     const { error: updateError } = await supabase
       .from('caravan_events')
       .update({ ...data, updated_at: new Date().toISOString() })
@@ -145,6 +198,12 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
   };
 
   const updateStatus = async (id: string, status: CaravanStatus) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'update_status', group_id: groupId, caravan_id: id, status });
+      await fetchData();
+      return;
+    }
     const updates: Record<string, unknown> = {
       status,
       updated_at: new Date().toISOString(),
@@ -168,6 +227,15 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
   };
 
   const signUpAsEscort = async (caravanId: string, characterId: string, role = 'escort') => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({
+        action: 'sign_up_as_escort', group_id: groupId,
+        caravan_id: caravanId, character_id: characterId, role,
+      });
+      await fetchData();
+      return;
+    }
     const { data: { user } } = await supabase.auth.getUser();
 
     const { error: insertError } = await supabase
@@ -184,6 +252,15 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
   };
 
   const withdrawEscort = async (caravanId: string, characterId: string) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({
+        action: 'withdraw_escort', group_id: groupId,
+        caravan_id: caravanId, character_id: characterId,
+      });
+      await fetchData();
+      return;
+    }
     const { error: deleteError } = await supabase
       .from('caravan_escorts')
       .delete()
@@ -195,6 +272,12 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
   };
 
   const confirmEscort = async (escortId: string) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'confirm_escort', group_id: groupId, escort_id: escortId });
+      await fetchData();
+      return;
+    }
     const { error: updateError } = await supabase
       .from('caravan_escorts')
       .update({ confirmed: true })
@@ -205,6 +288,12 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
   };
 
   const addWaypoint = async (caravanId: string, data: WaypointData) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'add_waypoint', group_id: groupId, caravan_id: caravanId, waypoint: data });
+      await fetchData();
+      return;
+    }
     const { error: insertError } = await supabase
       .from('caravan_waypoints')
       .insert({
@@ -217,6 +306,12 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
   };
 
   const removeWaypoint = async (waypointId: string) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'remove_waypoint', group_id: groupId, waypoint_id: waypointId });
+      await fetchData();
+      return;
+    }
     const { error: deleteError } = await supabase
       .from('caravan_waypoints')
       .delete()
@@ -243,4 +338,3 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
     refresh: fetchData,
   };
 }
-
