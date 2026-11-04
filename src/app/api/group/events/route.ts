@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { auth } from '@/auth';
 import { roleHasPermission, type GroupRole } from '@/lib/permissions';
-import { isEventTypeAllowedForGame } from '@/lib/events';
+import { EVENT_GUEST_RSVP_SELECT, isEventTypeAllowedForGame } from '@/lib/events';
 import { gameNotEnabledResponse, isGameNotEnabledError } from '@/server/game-write-errors';
 import { getDataBackend } from '@/server/data/backend';
 import { standaloneEventRequest } from '@/server/groups/event-route';
@@ -85,7 +85,7 @@ export async function GET(request: NextRequest) {
         character:members(id, name, primary_archetype, secondary_archetype, ror_class, wow_class, wow_main_spec),
         user:users(id, display_name)
       ),
-      guest_event_rsvps (*)
+      guest_event_rsvps (${EVENT_GUEST_RSVP_SELECT})
     `)
     .eq('group_id', groupId)
     .eq('game_slug', gameSlug)

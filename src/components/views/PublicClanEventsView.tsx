@@ -12,7 +12,7 @@ import {
   GuestEventRsvp,
   withEventRoster,
   PUBLIC_EVENT_RSVP_SELECT,
-  PUBLIC_GUEST_EVENT_RSVP_SELECT,
+  EVENT_GUEST_RSVP_SELECT,
 } from '@/lib/events';
 import { EventCard } from '@/components/views/EventCard';
 import { Calendar, ChevronLeft, Users } from 'lucide-react';
@@ -47,7 +47,7 @@ export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicCl
           `
           *,
           event_rsvps(${PUBLIC_EVENT_RSVP_SELECT}),
-          guest_event_rsvps(${PUBLIC_GUEST_EVENT_RSVP_SELECT})
+          guest_event_rsvps(${EVENT_GUEST_RSVP_SELECT})
         `
         )
         .eq('group_id', groupId)

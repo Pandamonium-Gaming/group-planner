@@ -5,6 +5,7 @@ import { GET as publicGet } from '@/app/api/events/public/route';
 import { mutateStandaloneEvent, readStandaloneEvents, readStandalonePublicEvents } from '@/server/groups/event-service';
 import { MemberRequestError } from '@/server/groups/member-request';
 import { createClient } from '@supabase/supabase-js';
+import { EVENT_GUEST_RSVP_SELECT } from '@/lib/events';
 jest.mock('next/server', () => ({
   NextResponse: { json: (body: unknown, init?: ResponseInit) => ({ status: init?.status ?? 200, json: async () => body }) },
 }));
@@ -13,8 +14,11 @@ jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
 jest.mock('@/server/groups/event-service', () => ({ mutateStandaloneEvent: jest.fn(), readStandaloneEvents: jest.fn(), readStandalonePublicEvents: jest.fn() }));
 const { auth } = jest.requireMock('@/auth') as { auth: jest.Mock };
 const backend = process.env.APP_DATA_BACKEND;
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const body = { action: 'set_rsvp', group_id: 'group-one', event_id: 'event-one', user_id: 'forged' };
-const request = { nextUrl: new URL('http://localhost/api/group/events?group_id=group-one&game_slug=wowforever'), json: async () => body } as unknown as NextRequest;
+const request = { url: 'http://localhost/api/group/events?group_id=group-one&game_slug=wowforever',
+  nextUrl: new URL('http://localhost/api/group/events?group_id=group-one&game_slug=wowforever'), json: async () => body } as unknown as NextRequest;
 beforeEach(() => {
   jest.resetAllMocks();
   process.env.APP_DATA_BACKEND = 'postgres';
@@ -24,6 +28,10 @@ beforeEach(() => {
 afterEach(() => {
   if (backend === undefined) delete process.env.APP_DATA_BACKEND;
   else process.env.APP_DATA_BACKEND = backend;
+  if (supabaseUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+  else process.env.NEXT_PUBLIC_SUPABASE_URL = supabaseUrl;
+  if (supabaseServiceRoleKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  else process.env.SUPABASE_SERVICE_ROLE_KEY = supabaseServiceRoleKey;
   jest.restoreAllMocks();
 });
 it('uses signed identity and group/game scope for reads and mutations, never remote clients', async () => {
@@ -43,6 +51,35 @@ it('allows anonymous public reads without invoking authentication or Supabase', 
   expect(readStandalonePublicEvents).toHaveBeenCalledWith('group-one');
   expect(auth).not.toHaveBeenCalled();
   expect(createClient).not.toHaveBeenCalled();
+});
+it('omits guest email from legacy member event rosters', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  const membershipQuery: Record<string, jest.Mock> = {};
+  for (const method of ['eq', 'neq']) membershipQuery[method] = jest.fn(() => membershipQuery as never);
+  membershipQuery.maybeSingle = jest.fn().mockResolvedValue({ data: { role: 'member' }, error: null });
+  const eventQuery: Record<string, jest.Mock> = {};
+  for (const method of ['eq', 'gte']) eventQuery[method] = jest.fn(() => eventQuery as never);
+  eventQuery.order = jest.fn().mockResolvedValue({ data: [], error: null });
+  const announcementsQuery: Record<string, jest.Mock> = {};
+  for (const method of ['eq', 'order']) announcementsQuery[method] = jest.fn(() => announcementsQuery as never);
+  announcementsQuery.limit = jest.fn().mockResolvedValue({ data: [], error: null });
+  const eventSelect = jest.fn((_selection: string) => eventQuery);
+  const from = jest.fn((table: string) => {
+    if (table === 'group_members') return { select: jest.fn(() => membershipQuery) };
+    if (table === 'events') return { select: eventSelect };
+    if (table === 'announcements') return { select: jest.fn(() => announcementsQuery) };
+    throw new Error(`Unexpected table in test mock: ${table}`);
+  });
+  jest.mocked(createClient).mockReturnValue({ from } as never);
+
+  const response = await GET(request);
+
+  expect(response.status).toBe(200);
+  const selection = eventSelect.mock.calls[0][0] as string;
+  expect(selection).toContain(`guest_event_rsvps (${EVENT_GUEST_RSVP_SELECT})`);
+  expect(selection).not.toMatch(/\bguest_email\b/);
 });
 it('reports missing authentication, malformed bodies, domain errors and internal failures explicitly', async () => {
   auth.mockResolvedValue(null);

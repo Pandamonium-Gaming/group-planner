@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 import { GET } from '../route';
 import { getDataBackend } from '@/server/data/backend';
 import { createClient } from '@supabase/supabase-js';
-import { PUBLIC_EVENT_RSVP_SELECT, PUBLIC_GUEST_EVENT_RSVP_SELECT } from '@/lib/events';
+import { PUBLIC_EVENT_RSVP_SELECT, EVENT_GUEST_RSVP_SELECT } from '@/lib/events';
 
 jest.mock('@/server/data/backend', () => ({ getDataBackend: jest.fn() }));
 jest.mock('@/server/groups/event-route', () => ({ standaloneEventRequest: jest.fn() }));
@@ -37,6 +37,6 @@ it('omits private RSVP notes and guest emails from public event results', async 
   expect(response.status).toBe(200);
   const selection = select.mock.calls[0][0] as string;
   expect(selection).toContain(PUBLIC_EVENT_RSVP_SELECT.trim());
-  expect(selection).toContain(PUBLIC_GUEST_EVENT_RSVP_SELECT);
+  expect(selection).toContain(EVENT_GUEST_RSVP_SELECT);
   expect(selection).not.toMatch(/\bnote\b|\bguest_email\b/);
 });

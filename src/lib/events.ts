@@ -131,7 +131,7 @@ export const PUBLIC_EVENT_RSVP_SELECT = `
   user:users(id, display_name)
 `;
 
-export const PUBLIC_GUEST_EVENT_RSVP_SELECT =
+export const EVENT_GUEST_RSVP_SELECT =
   'id, event_id, allied_group_id, guest_name, class_id, role, status, created_at, updated_at, waitlisted_at';
 
 // Database types
