@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { GameId } from '@/lib/games';
+import { getClientAuthStack } from '@/lib/authStack';
 
 interface UserGameRow {
   game: GameId;
@@ -40,6 +41,20 @@ interface GroupMemberWithGroupRelation {
  * Track which games a user participates in
  */
 export async function addUserGame(userId: string, gameId: GameId) {
+  if (getClientAuthStack() === 'v2') {
+    const response = await fetch('/api/me/games', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ game: gameId }),
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({})) as { error?: string };
+      throw new Error(payload.error || `Failed to track selected game (${response.status})`);
+    }
+    return;
+  }
+
   const { error } = await supabase
     .from('user_games')
     .upsert(
@@ -123,4 +138,3 @@ export async function getUserGroupsForGame(
     })
     .filter((group): group is UserGroupForGame => group !== null);
 }
-

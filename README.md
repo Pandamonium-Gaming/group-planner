@@ -690,6 +690,8 @@ Alliance group search uses a bounded PostgreSQL search of public groups in
 standalone mode and retains the Supabase search for v1.
 The global migration banner checks admin membership and migration history
 through authenticated PostgreSQL access in standalone mode.
+Game selections are tracked through an authenticated PostgreSQL upsert in
+standalone mode; user identity comes from the session, not the client request.
 
 Party lists and party/roster mutations also use signed PostgreSQL APIs in
 standalone mode. Effective party permissions are checked server-side; roster
