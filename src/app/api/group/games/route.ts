@@ -55,6 +55,7 @@ async function getAuthorizedMembership(request: NextRequest, groupId: string) {
     .maybeSingle();
 
   if (error) {
+    console.error('[games] Failed to verify group membership:', error);
     return { error: NextResponse.json({ error: 'Failed to verify membership' }, { status: 500 }), role: null as GroupMembershipRole };
   }
 

@@ -119,6 +119,7 @@
 * Reported public-group lookup and count failures explicitly instead of returning missing groups or fabricated zero counts.
 * Aligned legacy ship-overview reads with standalone Star Citizen scope and pending-member access checks.
 * Applied public-group search terms and result limits consistently across backends.
+* Reported legacy group-game membership lookup failures instead of treating them as access denials.
 * Kept Discord announcement links and webhook log references in the game from which they were posted.
 
 * Prevented shared API session checks from invoking Auth.js on the legacy Supabase authentication stack, including group permission requests.
