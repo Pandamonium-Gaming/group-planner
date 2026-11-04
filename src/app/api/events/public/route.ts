@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
   }
 
-  const { data, error } = await supabaseAdmin
+  let eventsQuery = supabaseAdmin
     .from('events')
     .select(`
       *,
@@ -30,8 +30,10 @@ export async function GET(request: NextRequest) {
       guest_event_rsvps(${EVENT_GUEST_RSVP_SELECT}),
       clan:group_id(id, name, slug)
     `)
-    .eq('is_public', true)
-    .order('starts_at', { ascending: true });
+    .eq('is_public', true);
+  const groupId = request.nextUrl.searchParams.get('group_id');
+  if (groupId) eventsQuery = eventsQuery.eq('group_id', groupId);
+  const { data, error } = await eventsQuery.order('starts_at', { ascending: true });
 
   if (error) {
     return NextResponse.json({ error: 'Failed to load public events', details: error.message }, { status: 500 });

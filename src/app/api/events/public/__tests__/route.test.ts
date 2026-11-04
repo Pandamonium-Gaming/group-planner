@@ -27,7 +27,7 @@ it('omits private RSVP notes and guest emails from public event results', async 
     eq: jest.fn(),
     order: jest.fn().mockResolvedValue({ data: [], error: null }),
   };
-  query.eq.mockReturnValue(query);
+  query.eq.mockImplementation(() => query);
   const select = jest.fn().mockReturnValue(query);
   const from = jest.fn().mockReturnValue({ select });
   jest.mocked(createClient).mockReturnValue({ from } as never);
@@ -39,4 +39,23 @@ it('omits private RSVP notes and guest emails from public event results', async 
   expect(selection).toContain(PUBLIC_EVENT_RSVP_SELECT.trim());
   expect(selection).toContain(EVENT_GUEST_RSVP_SELECT);
   expect(selection).not.toMatch(/\bnote\b|\bguest_email\b/);
+});
+
+it('filters public events by group when group_id is provided', async () => {
+  const query = {
+    eq: jest.fn(),
+    order: jest.fn().mockResolvedValue({ data: [], error: null }),
+  };
+  query.eq.mockImplementation(() => query);
+  jest.mocked(createClient).mockReturnValue({
+    from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue(query) }),
+  } as never);
+
+  const response = await GET(new NextRequest(
+    'http://localhost/api/events/public?group_id=group-one',
+  ));
+
+  expect(response.status).toBe(200);
+  expect(query.eq).toHaveBeenCalledWith('is_public', true);
+  expect(query.eq).toHaveBeenCalledWith('group_id', 'group-one');
 });

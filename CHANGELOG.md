@@ -123,6 +123,7 @@
 * Aligned permission-override membership checks across backends, denying pending memberships and surfacing lookup failures.
 * Aligned legacy event reads with effective event-read permissions and the standalone current-user response field.
 * Rejected unsupported member-list views consistently across data backends.
+* Applied the optional group filter consistently to public event reads.
 * Kept Discord announcement links and webhook log references in the game from which they were posted.
 
 * Prevented shared API session checks from invoking Auth.js on the legacy Supabase authentication stack, including group permission requests.
