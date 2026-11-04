@@ -91,6 +91,7 @@
 
 ### Fixed
 
+* Fixed standalone group-icon uploads being blocked by the legacy Supabase-session check; v2 now relies on the authenticated application user while v1 retains its Supabase session requirement.
 * Fixed v2 build collections using legacy group IDs and treating every named creator as the current user. Build API failures now clear stale results without remote retries, and build creation/like/copy errors stay visible in the library.
 * Fixed standalone character/group deletion failing when pledged ships and their loaners cascade together, using a forward migration that defers loaner cleanup until after pledge deletion. Removed v2 ship overview and subscriber resync fallbacks to remote Supabase.
 * Made auth v2 reject unresolved application identities instead of falling back to an unrelated Auth.js user ID; standalone mode requires database sessions and a configured secret.

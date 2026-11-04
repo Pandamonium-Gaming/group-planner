@@ -5,8 +5,9 @@ import { updateClanIconUrl } from '@/lib/auth';
 import { getClientAuthStack } from '@/lib/authStack';
 import { GuildIconUploader } from './GuildIconUploader';
 
+let mockAuthContext: { user: { id: string } | null; session: { access_token: string } | null };
 jest.mock('@/components/auth/AuthProvider', () => ({
-  useAuthContext: () => ({ user: { id: 'user-1' }, session: { access_token: 'session' } }),
+  useAuthContext: () => mockAuthContext,
 }));
 jest.mock('@/lib/authStack', () => ({ getClientAuthStack: jest.fn() }));
 jest.mock('@/lib/supabase', () => ({ supabase: { storage: { from: jest.fn() } } }));
@@ -19,6 +20,7 @@ const originalRevokeObjectUrl = URL.revokeObjectURL;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAuthContext = { user: { id: 'user-1' }, session: { access_token: 'session' } };
   global.fetch = mockFetch;
   URL.createObjectURL = jest.fn(() => 'blob:icon-preview');
   URL.revokeObjectURL = jest.fn();
@@ -42,6 +44,7 @@ async function uploadFile() {
 
 it('uploads through the standalone API in v2 without touching Supabase storage', async () => {
   jest.mocked(getClientAuthStack).mockReturnValue('v2');
+  mockAuthContext = { user: { id: 'user-1' }, session: null };
   mockFetch.mockResolvedValue({ ok: true, json: async () => ({ success: true, url: '/api/group/icons?group_id=group-1&v=version' }) });
 
   await uploadFile();
@@ -52,6 +55,19 @@ it('uploads through the standalone API in v2 without touching Supabase storage',
   expect(form.get('file')).toBeInstanceOf(File);
   expect(supabase.storage.from).not.toHaveBeenCalled();
   expect(updateClanIconUrl).not.toHaveBeenCalled();
+});
+
+it('still requires a Supabase session for legacy uploads', async () => {
+  jest.mocked(getClientAuthStack).mockReturnValue('v1');
+  mockAuthContext = { user: { id: 'user-1' }, session: null };
+  const { container } = render(<GuildIconUploader groupId="group-1" />);
+  const input = container.querySelector('input[type="file"]');
+  if (!input) throw new Error('File input was not rendered');
+  fireEvent.change(input, {
+    target: { files: [new File([new Uint8Array([137, 80, 78, 71])], 'icon.png', { type: 'image/png' })] },
+  });
+  expect(await screen.findByText('You must be logged in to upload a group icon.')).toBeInTheDocument();
+  expect(supabase.storage.from).not.toHaveBeenCalled();
 });
 
 it('keeps the existing Supabase upload flow for v1', async () => {

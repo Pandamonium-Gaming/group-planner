@@ -22,6 +22,7 @@ export function GuildIconUploader({ groupId, currentUrl, onUploaded }: GuildIcon
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const { user, session } = useAuthContext();
+  const isV2 = getClientAuthStack() === 'v2';
   const iconUrl = uploadedIconUrl || currentUrl || '';
 
   // Clean up previewUrl when component unmounts or iconUrl changes
@@ -41,14 +42,14 @@ export function GuildIconUploader({ groupId, currentUrl, onUploaded }: GuildIcon
     const localUrl = URL.createObjectURL(file);
     setPreviewUrl(localUrl);
 
-    if (!user || !session) {
+    if (!user || (!isV2 && !session)) {
       setError('You must be logged in to upload a group icon.');
       return;
     }
     setUploading(true);
     try {
       let publicUrl: string;
-      if (getClientAuthStack() === 'v2') {
+      if (isV2) {
         const form = new FormData();
         form.set('group_id', groupId);
         form.set('file', file);
