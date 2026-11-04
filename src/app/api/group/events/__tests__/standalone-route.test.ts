@@ -6,12 +6,14 @@ import { mutateStandaloneEvent, readStandaloneEvents, readStandalonePublicEvents
 import { MemberRequestError } from '@/server/groups/member-request';
 import { createClient } from '@supabase/supabase-js';
 import { EVENT_GUEST_RSVP_SELECT } from '@/lib/events';
+import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 jest.mock('next/server', () => ({
   NextResponse: { json: (body: unknown, init?: ResponseInit) => ({ status: init?.status ?? 200, json: async () => body }) },
 }));
 jest.mock('@/auth', () => ({ auth: jest.fn() }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
 jest.mock('@/server/groups/event-service', () => ({ mutateStandaloneEvent: jest.fn(), readStandaloneEvents: jest.fn(), readStandalonePublicEvents: jest.fn() }));
+jest.mock('@/server/permissions/group-permissions-service', () => ({ getGroupPermissionsSnapshot: jest.fn() }));
 const { auth } = jest.requireMock('@/auth') as { auth: jest.Mock };
 const backend = process.env.APP_DATA_BACKEND;
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -23,6 +25,9 @@ beforeEach(() => {
   jest.resetAllMocks();
   process.env.APP_DATA_BACKEND = 'postgres';
   auth.mockResolvedValue({ user: { id: 'signed-user' } });
+  jest.mocked(getGroupPermissionsSnapshot).mockResolvedValue({
+    groupId: 'group-one', userId: 'signed-user', role: 'member', permissions: ['events_read'],
+  });
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -77,9 +82,26 @@ it('omits guest email from legacy member event rosters', async () => {
   const response = await GET(request);
 
   expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ current_user_id: 'signed-user' });
   const selection = eventSelect.mock.calls[0][0] as string;
   expect(selection).toContain(`guest_event_rsvps (${EVENT_GUEST_RSVP_SELECT})`);
   expect(selection).not.toMatch(/\bguest_email\b/);
+});
+it('requires effective event-read permission and surfaces permission lookup failures', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  jest.mocked(createClient).mockReturnValue({ from: jest.fn() } as never);
+  jest.mocked(getGroupPermissionsSnapshot).mockResolvedValue({
+    groupId: 'group-one', userId: 'signed-user', role: 'member', permissions: [],
+  });
+
+  expect((await GET(request)).status).toBe(403);
+
+  jest.mocked(getGroupPermissionsSnapshot).mockRejectedValueOnce(new Error('permission database unavailable'));
+  const failed = await GET(request);
+  expect(failed.status).toBe(500);
+  expect(await failed.json()).toMatchObject({ error: 'Failed to verify membership' });
 });
 it('reports missing authentication, malformed bodies, domain errors and internal failures explicitly', async () => {
   auth.mockResolvedValue(null);

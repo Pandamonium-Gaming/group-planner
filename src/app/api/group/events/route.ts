@@ -5,6 +5,8 @@ import { roleHasPermission, type GroupRole } from '@/lib/permissions';
 import { EVENT_GUEST_RSVP_SELECT, isEventTypeAllowedForGame } from '@/lib/events';
 import { gameNotEnabledResponse, isGameNotEnabledError } from '@/server/game-write-errors';
 import { getDataBackend } from '@/server/data/backend';
+import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
+import type { GroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 import { standaloneEventRequest } from '@/server/groups/event-route';
 
 function getSupabaseAdmin() {
@@ -64,15 +66,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Server missing Supabase service credentials' }, { status: 500 });
   }
 
-  let membership: { role: GroupRole } | null = null;
+  let permissionSnapshot: GroupPermissionsSnapshot | null;
   try {
-    membership = await requireGroupMembership(supabaseAdmin, groupId, userId);
+    permissionSnapshot = await getGroupPermissionsSnapshot(groupId, [userId]);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to verify membership';
     return NextResponse.json({ error: 'Failed to verify membership', details: message }, { status: 500 });
   }
 
-  if (!membership) {
+  if (!permissionSnapshot || permissionSnapshot.role === 'pending' || !permissionSnapshot.permissions.includes('events_read')) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -116,6 +118,7 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     events: events || [],
     announcements: announcements || [],
+    current_user_id: userId,
   });
 }
 
