@@ -52,10 +52,20 @@ it('filters public events by group when group_id is provided', async () => {
   } as never);
 
   const response = await GET(new NextRequest(
-    'http://localhost/api/events/public?group_id=group-one',
+    'http://localhost/api/events/public?group_id=11111111-1111-4111-8111-111111111111',
   ));
 
   expect(response.status).toBe(200);
   expect(query.eq).toHaveBeenCalledWith('is_public', true);
-  expect(query.eq).toHaveBeenCalledWith('group_id', 'group-one');
+  expect(query.eq).toHaveBeenCalledWith('group_id', '11111111-1111-4111-8111-111111111111');
+});
+
+it('rejects malformed group filters consistently with the PostgreSQL route', async () => {
+  const response = await GET(new NextRequest(
+    'http://localhost/api/events/public?group_id=not-a-uuid',
+  ));
+
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: 'Expected a UUID' });
+  expect(createClient).not.toHaveBeenCalled();
 });

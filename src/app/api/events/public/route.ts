@@ -4,6 +4,8 @@ import { getDataBackend } from '@/server/data/backend';
 import { standaloneEventRequest } from '@/server/groups/event-route';
 import { PUBLIC_EVENT_RSVP_SELECT, EVENT_GUEST_RSVP_SELECT } from '@/lib/events';
 
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -17,6 +19,10 @@ function getSupabaseAdmin() {
 
 export async function GET(request: NextRequest) {
   if (getDataBackend() === 'postgres') return standaloneEventRequest(request, false, true);
+  const groupId = request.nextUrl.searchParams.get('group_id');
+  if (groupId && !uuid.test(groupId)) {
+    return NextResponse.json({ error: 'Expected a UUID' }, { status: 400 });
+  }
   const supabaseAdmin = getSupabaseAdmin();
   if (!supabaseAdmin) {
     return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
@@ -31,7 +37,6 @@ export async function GET(request: NextRequest) {
       clan:group_id(id, name, slug)
     `)
     .eq('is_public', true);
-  const groupId = request.nextUrl.searchParams.get('group_id');
   if (groupId) eventsQuery = eventsQuery.eq('group_id', groupId);
   const { data, error } = await eventsQuery
     .order('starts_at', { ascending: true })
