@@ -116,6 +116,7 @@
 * Removed guest email addresses from legacy member event rosters to match the standalone roster projection.
 * Enforced build visibility and group membership checks on legacy service-role reads, including build comments.
 * Aligned legacy group-settings reads with standalone field validation and effective per-field permissions.
+* Reported public-group lookup and count failures explicitly instead of returning missing groups or fabricated zero counts.
 * Kept Discord announcement links and webhook log references in the game from which they were posted.
 
 * Prevented shared API session checks from invoking Auth.js on the legacy Supabase authentication stack, including group permission requests.
