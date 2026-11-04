@@ -115,6 +115,7 @@
 * Removed private RSVP notes and guest email addresses from legacy public-event reads to match the standalone public event contract.
 * Removed guest email addresses from legacy member event rosters to match the standalone roster projection.
 * Enforced build visibility and group membership checks on legacy service-role reads, including build comments.
+* Aligned legacy group-settings reads with standalone field validation and effective per-field permissions.
 * Kept Discord announcement links and webhook log references in the game from which they were posted.
 
 * Prevented shared API session checks from invoking Auth.js on the legacy Supabase authentication stack, including group permission requests.

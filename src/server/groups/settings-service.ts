@@ -3,23 +3,9 @@ import { getPrisma } from '@/server/data/prisma';
 import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 import { isDiscordWebhookUrl } from '@/lib/discordConfig';
 import { groupLock, MemberRequestError, memberId, memberObject } from './member-request';
-import { recruitmentApplicationSelect } from './settings-contract';
+import { groupSettingsPermission, recruitmentApplicationSelect } from './settings-contract';
 
 const prefixes = ['aoc', 'sc', 'ror', 'wowforever'] as const;
-const recruitment = ['recruitment_open', 'recruitment_message', 'public_description'] as const;
-const gameFields = ['webhook_url', 'events_webhook_url', 'announcement_role_id', 'events_role_id',
-  'recruitment_open', 'recruitment_message', 'public_description', 'ranks_enabled', 'custom_ranks'] as const;
-const baseFields = ['is_public', ...recruitment, 'approval_required', 'default_role',
-  'group_webhook_url', 'group_welcome_webhook_url', 'notify_on_events', 'notify_on_announcements'] as const;
-const fieldNames = [...baseFields, ...prefixes.flatMap(prefix => gameFields.map(field => `${prefix}_${field}` as const))] satisfies (keyof Prisma.groupsSelect)[];
-const allowed = new Set<string>(fieldNames);
-
-function permission(field: string) {
-  if (field.endsWith('_ranks_enabled') || field.endsWith('_custom_ranks')) return 'settings_edit_roles';
-  if (field === 'is_public' || field === 'approval_required' || field === 'default_role'
-    || recruitment.some(key => field === key || field.endsWith(`_${key}`))) return 'recruitment_manage';
-  return 'settings_edit';
-}
 
 async function access(tx: Prisma.TransactionClient, userId: string, groupId: string) {
   const snapshot = await getGroupPermissionsSnapshot(groupId, [userId], tx);
@@ -28,8 +14,8 @@ async function access(tx: Prisma.TransactionClient, userId: string, groupId: str
 }
 
 function authorize(fields: string[], permissions: string[]) {
-  if (!fields.length || fields.some(field => !allowed.has(field))) throw new MemberRequestError(400, 'Unsupported settings fields');
-  if (fields.some(field => !permissions.includes(permission(field)))) throw new MemberRequestError(403, 'Forbidden');
+  if (!fields.length || fields.some(field => !groupSettingsPermission(field))) throw new MemberRequestError(400, 'Unsupported settings fields');
+  if (fields.some(field => !permissions.includes(groupSettingsPermission(field)!))) throw new MemberRequestError(403, 'Forbidden');
 }
 
 function validate(field: string, value: unknown): unknown {

@@ -4,7 +4,8 @@ import { auth } from '@/auth';
 import { roleHasPermission, type GroupRole } from '@/lib/permissions';
 import { getDataBackend } from '@/server/data/backend';
 import { standaloneSettingsRequest } from '@/server/groups/settings-route';
-import { recruitmentApplicationColumns } from '@/server/groups/settings-contract';
+import { GROUP_SETTINGS_FIELDS, groupSettingsPermission, recruitmentApplicationColumns } from '@/server/groups/settings-contract';
+import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -123,54 +124,18 @@ async function requireGroupMembership(
   return data as { role: GroupRole };
 }
 
-const ALLOWED_GROUP_FIELDS = new Set([
-  'is_public',
-  'recruitment_open',
-  'recruitment_message',
-  'public_description',
-  'approval_required',
-  'default_role',
-  'group_webhook_url',
-  'group_welcome_webhook_url',
-  'notify_on_events',
-  'notify_on_announcements',
-  'aoc_webhook_url',
-  'aoc_events_webhook_url',
-  'sc_webhook_url',
-  'sc_events_webhook_url',
-  'ror_webhook_url',
-  'ror_events_webhook_url',
-  'wowforever_webhook_url',
-  'wowforever_events_webhook_url',
-  'aoc_announcement_role_id',
-  'aoc_events_role_id',
-  'sc_announcement_role_id',
-  'sc_events_role_id',
-  'ror_announcement_role_id',
-  'ror_events_role_id',
-  'wowforever_announcement_role_id',
-  'wowforever_events_role_id',
-  'aoc_recruitment_open',
-  'sc_recruitment_open',
-  'ror_recruitment_open',
-  'wowforever_recruitment_open',
-  'aoc_recruitment_message',
-  'sc_recruitment_message',
-  'ror_recruitment_message',
-  'wowforever_recruitment_message',
-  'aoc_public_description',
-  'sc_public_description',
-  'ror_public_description',
-  'wowforever_public_description',
-  'aoc_ranks_enabled',
-  'sc_ranks_enabled',
-  'ror_ranks_enabled',
-  'wowforever_ranks_enabled',
-  'aoc_custom_ranks',
-  'sc_custom_ranks',
-  'ror_custom_ranks',
-  'wowforever_custom_ranks',
-]);
+type SettingsMutationPayload =
+  | {
+      action: 'update_group_fields';
+      group_id: string;
+      changes: Record<string, unknown>;
+    }
+  | {
+      action: 'update_recruitment_application';
+      group_id: string;
+      application_id: string;
+      status: 'accepted' | 'rejected';
+    };
 
 const RECRUITMENT_FIELDS = new Set([
   'recruitment_open',
@@ -188,19 +153,6 @@ const RECRUITMENT_FIELDS = new Set([
   'sc_public_description',
   'ror_public_description',
 ]);
-
-type SettingsMutationPayload =
-  | {
-      action: 'update_group_fields';
-      group_id: string;
-      changes: Record<string, unknown>;
-    }
-  | {
-      action: 'update_recruitment_application';
-      group_id: string;
-      application_id: string;
-      status: 'accepted' | 'rejected';
-    };
 
 export async function GET(request: NextRequest) {
   if (getDataBackend() === 'postgres') return standaloneSettingsRequest(request);
@@ -228,6 +180,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
+    const permissionSnapshot = await getGroupPermissionsSnapshot(groupId, userContext.candidateUserIds);
+    if (!permissionSnapshot) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     if (view === 'recruitment_overview') {
       const { data: settings, error: settingsError } = await supabaseAdmin
         .from('groups')
@@ -239,7 +196,7 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Failed to load recruitment settings', details: settingsError.message }, { status: 500 });
       }
 
-      const canManageRecruitment = roleHasPermission(membership.role, 'recruitment_manage');
+      const canManageRecruitment = permissionSnapshot.permissions.includes('recruitment_manage');
       let applications: Array<Record<string, unknown>> = [];
 
       if (canManageRecruitment) {
@@ -274,23 +231,15 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Missing fields' }, { status: 400 });
       }
 
-      const allowedFields = requestedFields.filter((field) => ALLOWED_GROUP_FIELDS.has(field));
-      if (allowedFields.length === 0) {
-        return NextResponse.json({ error: 'No allowed fields requested' }, { status: 400 });
+      const allowedFields = [...new Set(requestedFields)];
+      if (allowedFields.some((field) => !GROUP_SETTINGS_FIELDS.has(field))) {
+        return NextResponse.json({ error: 'Unsupported settings fields' }, { status: 400 });
       }
 
-      const hasRecruitmentFields = allowedFields.some((field) => RECRUITMENT_FIELDS.has(field));
-      const hasNonRecruitmentFields = allowedFields.some((field) => !RECRUITMENT_FIELDS.has(field));
-
-      if (hasRecruitmentFields && !roleHasPermission(membership.role, 'recruitment_manage')) {
-        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-      }
-
-      if (
-        hasNonRecruitmentFields &&
-        !roleHasPermission(membership.role, 'settings_edit') &&
-        !roleHasPermission(membership.role, 'settings_edit_roles')
-      ) {
+      if (allowedFields.some((field) => {
+        const permission = groupSettingsPermission(field);
+        return permission === null || !permissionSnapshot.permissions.includes(permission);
+      })) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }
 
@@ -344,7 +293,7 @@ export async function POST(request: NextRequest) {
 
     if (payload.action === 'update_group_fields') {
       const changes = payload.changes || {};
-      const sanitizedEntries = Object.entries(changes).filter(([key]) => ALLOWED_GROUP_FIELDS.has(key));
+      const sanitizedEntries = Object.entries(changes).filter(([key]) => GROUP_SETTINGS_FIELDS.has(key));
 
       if (sanitizedEntries.length === 0) {
         return NextResponse.json({ error: 'No allowed fields to update' }, { status: 400 });

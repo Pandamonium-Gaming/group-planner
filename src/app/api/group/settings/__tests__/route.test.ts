@@ -1,7 +1,9 @@
 import { GET, POST } from '../route';
 import { recruitmentApplicationColumns, recruitmentApplicationSelect } from '@/server/groups/settings-contract';
+import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 
 jest.mock('@/server/groups/settings-route', () => ({ standaloneSettingsRequest: jest.fn() }));
+jest.mock('@/server/permissions/group-permissions-service', () => ({ getGroupPermissionsSnapshot: jest.fn() }));
 
 jest.mock('next/server', () => ({
   NextResponse: {
@@ -27,6 +29,7 @@ const { auth } = jest.requireMock('@/auth') as {
 const { createClient } = jest.requireMock('@supabase/supabase-js') as {
   createClient: jest.Mock;
 };
+const mockPermissions = jest.mocked(getGroupPermissionsSnapshot);
 
 type MockState = {
   membershipRole: 'admin' | 'officer' | 'member' | 'trial' | 'pending';
@@ -107,6 +110,12 @@ describe('POST /api/group/settings', () => {
     mockState.membershipRole = 'admin';
     mockState.groupUpdateError = null;
     mockState.updatedGroupsPayload = null;
+    mockPermissions.mockResolvedValue({
+      groupId: 'group-1',
+      userId: 'actor-user-id',
+      role: 'admin',
+      permissions: ['recruitment_manage', 'settings_edit', 'settings_edit_roles'],
+    });
 
     auth.mockResolvedValue({
       user: {
@@ -162,6 +171,77 @@ describe('POST /api/group/settings', () => {
     expect(applicationSelect).toHaveBeenCalledWith(recruitmentApplicationColumns);
     expect(recruitmentApplicationColumns).not.toContain('*');
     expect(recruitmentApplicationColumns.split(', ').sort()).toEqual(Object.keys(recruitmentApplicationSelect).sort());
+  });
+
+  it('rejects unknown fields instead of returning a partial settings projection', async () => {
+    const groupsSelect = jest.fn();
+    const from = jest.fn((table: string) => {
+      if (table === 'users') return { select: jest.fn(() => ({ eq: jest.fn().mockResolvedValue({ data: [], error: null }) })) };
+      if (table === 'group_members') return { select: jest.fn(() => {
+        const query = { eq: jest.fn(), in: jest.fn(), neq: jest.fn(), limit: jest.fn(), maybeSingle: jest.fn() };
+        query.eq.mockReturnValue(query as never);
+        query.in.mockReturnValue(query as never);
+        query.neq.mockReturnValue(query as never);
+        query.limit.mockReturnValue(query as never);
+        query.maybeSingle.mockResolvedValue({ data: { role: 'admin' }, error: null });
+        return query;
+      }) };
+      if (table === 'groups') return { select: groupsSelect };
+      throw new Error(`Unexpected table: ${table}`);
+    });
+    createClient.mockReturnValue({ from } as never);
+
+    const response = await GET({
+      url: 'http://localhost/api/group/settings?group_id=group-1&view=group_fields&fields=notify_on_events,secret_field',
+      headers: { get: () => null },
+    } as never);
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Unsupported settings fields' });
+    expect(groupsSelect).not.toHaveBeenCalled();
+  });
+
+  it('enforces effective per-field permissions for settings reads', async () => {
+    mockPermissions.mockResolvedValue({
+      groupId: 'group-1',
+      userId: 'actor-user-id',
+      role: 'member',
+      permissions: ['settings_edit_roles'],
+    });
+    const groupsSelect = jest.fn((fields: string) => ({
+      eq: jest.fn(() => ({
+        maybeSingle: jest.fn().mockResolvedValue({ data: { [fields]: true }, error: null }),
+      })),
+    }));
+    const from = jest.fn((table: string) => {
+      if (table === 'users') return { select: jest.fn(() => ({ eq: jest.fn().mockResolvedValue({ data: [], error: null }) })) };
+      if (table === 'group_members') return { select: jest.fn(() => {
+        const query = { eq: jest.fn(), in: jest.fn(), neq: jest.fn(), limit: jest.fn(), maybeSingle: jest.fn() };
+        query.eq.mockReturnValue(query as never);
+        query.in.mockReturnValue(query as never);
+        query.neq.mockReturnValue(query as never);
+        query.limit.mockReturnValue(query as never);
+        query.maybeSingle.mockResolvedValue({ data: { role: 'member' }, error: null });
+        return query;
+      }) };
+      if (table === 'groups') return { select: groupsSelect };
+      throw new Error(`Unexpected table: ${table}`);
+    });
+    createClient.mockReturnValue({ from } as never);
+
+    const rankSettings = await GET({
+      url: 'http://localhost/api/group/settings?group_id=group-1&view=group_fields&fields=sc_ranks_enabled',
+      headers: { get: () => null },
+    } as never);
+    expect(rankSettings.status).toBe(200);
+    expect(groupsSelect).toHaveBeenCalledWith('sc_ranks_enabled');
+
+    const webhookSettings = await GET({
+      url: 'http://localhost/api/group/settings?group_id=group-1&view=group_fields&fields=group_webhook_url',
+      headers: { get: () => null },
+    } as never);
+    expect(webhookSettings.status).toBe(403);
+    expect(groupsSelect).toHaveBeenCalledTimes(1);
   });
 
   it('accepts rank settings fields and filters out unknown fields', async () => {
