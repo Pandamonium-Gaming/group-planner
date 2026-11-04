@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { getClientAuthStack } from '@/lib/authStack';
 import { AllianceWithMembers, AllianceStatus } from '@/lib/types';
 
 export interface AllianceData {
@@ -30,6 +31,25 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
   const [alliances, setAlliances] = useState<AllianceWithMembers[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const canUseV2Api = getClientAuthStack() === 'v2';
+
+  const callApi = useCallback(async (body: Record<string, unknown>) => {
+    const response = await fetch('/api/group/alliances', {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    let payload: unknown;
+    try { payload = await response.json(); } catch { throw new Error('Invalid JSON response from alliance API'); }
+    if (!response.ok) {
+      const message = payload && typeof payload === 'object' && 'error' in payload
+        && typeof payload.error === 'string' ? payload.error : `Alliance request failed (${response.status})`;
+      throw new Error(message);
+    }
+    return payload;
+  }, []);
 
   const fetchData = useCallback(async () => {
     if (!groupId) {
@@ -41,6 +61,24 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
     setError(null);
 
     try {
+      if (canUseV2Api) {
+        const response = await fetch(`/api/group/alliances?group_id=${encodeURIComponent(groupId)}`, {
+          credentials: 'include', cache: 'no-store',
+        });
+        let payload: unknown;
+        try { payload = await response.json(); } catch { throw new Error('Invalid JSON response from alliance API'); }
+        if (!response.ok) {
+          const message = payload && typeof payload === 'object' && 'error' in payload
+            && typeof payload.error === 'string' ? payload.error : `Failed to load alliances (${response.status})`;
+          throw new Error(message);
+        }
+        if (!payload || typeof payload !== 'object' || !('alliances' in payload) || !Array.isArray(payload.alliances)) {
+          throw new Error('Invalid alliance response');
+        }
+        setAlliances(payload.alliances as AllianceWithMembers[]);
+        return;
+      }
+
       // Get alliances where this clan is a member
       const { data: memberships, error: memberError } = await supabase
         .from('alliance_members')
@@ -87,7 +125,7 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
     } finally {
       setLoading(false);
     }
-  }, [groupId]);
+  }, [canUseV2Api, groupId]);
 
   useEffect(() => {
     const timerId = setTimeout(() => {
@@ -103,6 +141,15 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
 
   const createAlliance = async (data: AllianceData): Promise<string> => {
     if (!groupId) throw new Error('No clan selected');
+
+    if (canUseV2Api) {
+      const payload = await callApi({ action: 'create_alliance', group_id: groupId, alliance: data });
+      if (!payload || typeof payload !== 'object' || !('id' in payload) || typeof payload.id !== 'string') {
+        throw new Error('Invalid alliance creation response');
+      }
+      await fetchData();
+      return payload.id;
+    }
 
     // Create alliance
     const { data: newAlliance, error: createError } = await supabase
@@ -136,6 +183,12 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
   };
 
   const updateAlliance = async (id: string, data: Partial<AllianceData>) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'update_alliance', group_id: groupId, alliance_id: id, changes: data });
+      await fetchData();
+      return;
+    }
     const { error: updateError } = await supabase
       .from('alliances')
       .update({ ...data, updated_at: new Date().toISOString() })
@@ -146,6 +199,12 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
   };
 
   const dissolveAlliance = async (id: string) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'dissolve_alliance', group_id: groupId, alliance_id: id });
+      await fetchData();
+      return;
+    }
     // Update all members to dissolved
     await supabase
       .from('alliance_members')
@@ -165,6 +224,14 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
   const inviteGuild = async (allianceId: string, targetClanId: string) => {
     if (!groupId) throw new Error('No clan selected');
 
+    if (canUseV2Api) {
+      await callApi({
+        action: 'invite_group', group_id: groupId,
+        alliance_id: allianceId, target_group_id: targetClanId,
+      });
+      await fetchData();
+      return;
+    }
     const { error: insertError } = await supabase
       .from('alliance_members')
       .insert({
@@ -181,6 +248,12 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
   const respondToInvite = async (memberId: string, accept: boolean) => {
     const status: AllianceStatus = accept ? 'active' : 'dissolved';
 
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'respond_to_invite', group_id: groupId, member_id: memberId, accept });
+      await fetchData();
+      return;
+    }
     const { error: updateError } = await supabase
       .from('alliance_members')
       .update({
@@ -197,6 +270,11 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
   const leaveAlliance = async (allianceId: string) => {
     if (!groupId) throw new Error('No clan selected');
 
+    if (canUseV2Api) {
+      await callApi({ action: 'leave_alliance', group_id: groupId, alliance_id: allianceId });
+      await fetchData();
+      return;
+    }
     const { error: updateError } = await supabase
       .from('alliance_members')
       .update({
@@ -211,6 +289,15 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
   };
 
   const updateMemberPermissions = async (memberId: string, canInvite: boolean, canCreateEvents: boolean) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({
+        action: 'update_member_permissions', group_id: groupId, member_id: memberId,
+        can_invite: canInvite, can_create_events: canCreateEvents,
+      });
+      await fetchData();
+      return;
+    }
     const { error: updateError } = await supabase
       .from('alliance_members')
       .update({ can_invite: canInvite, can_create_events: canCreateEvents })
@@ -235,4 +322,3 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
     refresh: fetchData,
   };
 }
-

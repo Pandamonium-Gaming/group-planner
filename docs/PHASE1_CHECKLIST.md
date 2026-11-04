@@ -256,6 +256,9 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   ownership are validated server-side.
 * Node citizenship reads and owner/Officer mutations now use signed PostgreSQL
   APIs. Character/group scope, node types and stages are validated server-side.
+* Alliance creation, settings, invitations, membership responses, permissions
+  and departure now use signed PostgreSQL APIs with leader and group-role
+  authorization plus transactional membership-capacity checks.
 * A forward standalone migration moves loaner cleanup to AFTER DELETE, covering
   character/group cascades and shared loaners in real PostgreSQL tests.
   Ship maintenance is disabled by default and requires explicit enablement plus

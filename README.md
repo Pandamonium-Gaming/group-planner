@@ -670,6 +670,11 @@ Node citizenship distribution reads and owner/officer updates also use signed
 PostgreSQL APIs. Citizenship changes are scoped to a character in the selected
 group, with node type and stage validated on the server.
 
+Alliance reads and management now use signed PostgreSQL APIs as well. Alliance
+leaders manage settings and memberships; active members with invite permission
+can invite groups, and only target-group Officers/Admins can respond to
+invitations or leave. Membership capacity and group roles are checked server-side.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,

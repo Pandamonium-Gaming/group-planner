@@ -35,6 +35,7 @@ async function run() {
       resolve(root, 'scripts', '__tests__', 'standalone-freeholds.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-caravans.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-citizenships.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'standalone-alliances.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-transfer.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-achievements.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-admin-notifications.test.mts'),
