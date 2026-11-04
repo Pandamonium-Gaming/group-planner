@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Search, X, Users } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { getClientAuthStack } from '@/lib/authStack';
 
 interface Clan {
   id: string;
@@ -49,6 +50,18 @@ export function ClanSearchDropdown({
 
       setIsLoading(true);
       try {
+        if (getClientAuthStack() === 'v2') {
+          const response = await fetch(`/api/groups/public?q=${encodeURIComponent(query.trim())}`, { cache: 'no-store' });
+          if (!response.ok) throw new Error(`Failed to search groups (${response.status})`);
+          const payload = await response.json() as { groups?: Clan[] };
+          if (!Array.isArray(payload.groups)) throw new Error('Invalid group search response');
+
+          setResults(payload.groups.filter(
+            group => !excludeClanIds.includes(group.id) && !selectedClans.some(selected => selected.id === group.id)
+          ));
+          return;
+        }
+
         const { data, error } = await supabase
           .from('groups')
           .select('id, name, slug')
@@ -171,4 +184,3 @@ export function ClanSearchDropdown({
     </div>
   );
 }
-

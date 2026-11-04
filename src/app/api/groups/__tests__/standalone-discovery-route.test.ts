@@ -4,12 +4,13 @@ import { GET as getBySlug } from '../by-slug/route';
 import { GET as getPublic } from '../public/route';
 import { GET as getMine } from '../mine/route';
 import { auth } from '@/auth';
-import { findStandaloneGroupBySlug, listStandalonePublicGroups, listStandaloneUserGroups } from '@/server/groups/group-repository';
+import { findStandaloneGroupBySlug, listStandalonePublicGroups, listStandaloneUserGroups, searchStandalonePublicGroups } from '@/server/groups/group-repository';
 import { createClient } from '@supabase/supabase-js';
 
 jest.mock('@/auth', () => ({ auth: jest.fn() }));
 jest.mock('@/server/groups/group-repository', () => ({
-  findStandaloneGroupBySlug: jest.fn(), listStandalonePublicGroups: jest.fn(), listStandaloneUserGroups: jest.fn(),
+  findStandaloneGroupBySlug: jest.fn(), listStandalonePublicGroups: jest.fn(),
+  searchStandalonePublicGroups: jest.fn(), listStandaloneUserGroups: jest.fn(),
 }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
 
@@ -42,11 +43,27 @@ it('lists public groups without requiring a session or remote credentials', asyn
   jest.mocked(listStandalonePublicGroups).mockResolvedValue([{
     id: 'group-1', slug: 'example', name: 'Example', group_icon_url: null, public_description: null, recruitment_open: false,
   }]);
-  const response = await getPublic();
+  const response = await getPublic(new NextRequest('http://localhost/api/groups/public'));
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ groups: [{ slug: 'example' }] });
   expect(auth).not.toHaveBeenCalled();
   expect(createClient).not.toHaveBeenCalled();
+});
+
+it('searches public groups using the bounded PostgreSQL search path', async () => {
+  jest.mocked(searchStandalonePublicGroups).mockResolvedValue([{ id: 'group-1', name: 'Example Guild', slug: 'example' }]);
+  const response = await getPublic(new NextRequest('http://localhost/api/groups/public?q=%20example%20'));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ groups: [{ id: 'group-1', name: 'Example Guild', slug: 'example' }] });
+  expect(searchStandalonePublicGroups).toHaveBeenCalledWith('example');
+  expect(listStandalonePublicGroups).not.toHaveBeenCalled();
+  expect(createClient).not.toHaveBeenCalled();
+});
+
+it.each(['x', 'x'.repeat(81)])('rejects invalid public group search lengths', async query => {
+  const response = await getPublic(new NextRequest(`http://localhost/api/groups/public?q=${encodeURIComponent(query)}`));
+  expect(response.status).toBe(400);
+  expect(searchStandalonePublicGroups).not.toHaveBeenCalled();
 });
 
 it('lists approved groups for the signed-in user from PostgreSQL only', async () => {
@@ -77,7 +94,7 @@ it('returns an explicit failure instead of falling back to Supabase or an empty 
   const log = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {
     jest.mocked(listStandalonePublicGroups).mockRejectedValueOnce(new Error('Local database unavailable'));
-    expect((await getPublic()).status).toBe(500);
+    expect((await getPublic(new NextRequest('http://localhost/api/groups/public'))).status).toBe(500);
     expect(log).toHaveBeenCalled();
     expect(createClient).not.toHaveBeenCalled();
   } finally { log.mockRestore(); }

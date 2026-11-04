@@ -27,6 +27,15 @@ export async function listStandalonePublicGroups() {
   });
 }
 
+export async function searchStandalonePublicGroups(query: string) {
+  return getPrisma().groups.findMany({
+    where: { is_public: true, name: { contains: query, mode: 'insensitive' } },
+    select: { id: true, name: true, slug: true },
+    orderBy: { name: 'asc' },
+    take: 10,
+  });
+}
+
 export async function listStandaloneUserGroups(userId: string) {
   const memberships = await getPrisma().group_members.findMany({
     where: { user_id: userId, role: { not: 'pending' } },

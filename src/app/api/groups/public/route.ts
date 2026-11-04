@@ -1,7 +1,7 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getDataBackend } from '@/server/data/backend';
-import { listStandalonePublicGroups } from '@/server/groups/group-repository';
+import { listStandalonePublicGroups, searchStandalonePublicGroups } from '@/server/groups/group-repository';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -14,10 +14,17 @@ function getSupabaseAdmin() {
   return createClient(url, key);
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const query = request.nextUrl.searchParams.get('q')?.trim();
+  if (query !== undefined && query !== null && (query.length < 2 || query.length > 80)) {
+    return NextResponse.json({ error: 'Search query must be between 2 and 80 characters' }, { status: 400 });
+  }
+
   if (getDataBackend() === 'postgres') {
     try {
-      const groups = await listStandalonePublicGroups();
+      const groups = query
+        ? await searchStandalonePublicGroups(query)
+        : await listStandalonePublicGroups();
       return NextResponse.json({ groups });
     } catch (error) {
       console.error('[groups/public] Standalone public group listing failed:', error);

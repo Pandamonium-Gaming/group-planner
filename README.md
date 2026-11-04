@@ -686,6 +686,8 @@ and recheck public/recruitment state and enabled games under a transaction lock;
 v1 retains the existing Supabase implementation.
 Group-specific public-events pages also resolve their group through PostgreSQL
 in standalone mode; the legacy Supabase lookup remains for v1.
+Alliance group search uses a bounded PostgreSQL search of public groups in
+standalone mode and retains the Supabase search for v1.
 
 Party lists and party/roster mutations also use signed PostgreSQL APIs in
 standalone mode. Effective party permissions are checked server-side; roster
