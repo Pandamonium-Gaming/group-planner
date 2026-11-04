@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { getClientAuthStack } from '@/lib/authStack';
 import {
   GuildBank,
   ResourceCatalog,
@@ -60,10 +61,40 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
   const [resourceCatalog, setResourceCatalog] = useState<ResourceCatalog[]>([]);
   const [loading, setLoading] = useState(() => groupId !== null);
   const [error, setError] = useState<string | null>(null);
+  const canUseV2Api = getClientAuthStack() === 'v2';
+
+  const callApi = useCallback(async (body: Record<string, unknown>) => {
+    setError(null);
+    try {
+      const response = await fetch('/api/group/bank', {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      let payload: unknown;
+      try { payload = await response.json(); } catch { throw new Error('Invalid JSON response from guild bank API'); }
+      if (!response.ok) {
+        const message = payload && typeof payload === 'object' && 'error' in payload
+          && typeof payload.error === 'string' ? payload.error : `Guild bank request failed (${response.status})`;
+        throw new Error(message);
+      }
+      return payload;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Guild bank request failed');
+      throw err;
+    }
+  }, []);
 
   // Fetch all bank data
   const fetchData = useCallback(async () => {
     if (!groupId) {
+      setBank(null);
+      setInventory([]);
+      setTransactions([]);
+      setRequests([]);
+      setResourceCatalog([]);
       setLoading(false);
       return;
     }
@@ -72,6 +103,31 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
     setError(null);
 
     try {
+      if (canUseV2Api) {
+        const response = await fetch(`/api/group/bank?group_id=${encodeURIComponent(groupId)}`, {
+          credentials: 'include', cache: 'no-store',
+        });
+        let payload: unknown;
+        try { payload = await response.json(); } catch { throw new Error('Invalid JSON response from guild bank API'); }
+        if (!response.ok) {
+          const message = payload && typeof payload === 'object' && 'error' in payload
+            && typeof payload.error === 'string' ? payload.error : `Failed to load guild bank (${response.status})`;
+          throw new Error(message);
+        }
+        if (!payload || typeof payload !== 'object' || !('bank' in payload) || !('inventory' in payload)
+          || !('transactions' in payload) || !('requests' in payload) || !('resourceCatalog' in payload)
+          || !Array.isArray(payload.inventory) || !Array.isArray(payload.transactions) || !Array.isArray(payload.requests)
+          || !Array.isArray(payload.resourceCatalog)) {
+          throw new Error('Invalid guild bank response');
+        }
+        setBank(payload.bank as GuildBank | null);
+        setInventory(payload.inventory as BankInventoryWithResource[]);
+        setTransactions(payload.transactions as BankTransactionWithDetails[]);
+        setRequests(payload.requests as ResourceRequestWithDetails[]);
+        setResourceCatalog(payload.resourceCatalog as ResourceCatalog[]);
+        return;
+      }
+
       // Fetch or create bank
       const { data: bankData, error: bankError } = await supabase
         .from('guild_banks')
@@ -165,11 +221,18 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
 
     } catch (err) {
       console.error('Error fetching guild bank:', err);
+      if (canUseV2Api) {
+        setBank(null);
+        setInventory([]);
+        setTransactions([]);
+        setRequests([]);
+        setResourceCatalog([]);
+      }
       setError(err instanceof Error ? err.message : 'Failed to load guild bank');
     } finally {
       setLoading(false);
     }
-  }, [groupId]);
+  }, [canUseV2Api, groupId]);
 
   useEffect(() => {
     const timerId = setTimeout(() => {
@@ -182,6 +245,13 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
   // Initialize bank for clan
   const initializeBank = async (): Promise<GuildBank> => {
     if (!groupId) throw new Error('No clan selected');
+
+    if (canUseV2Api) {
+      const payload = await callApi({ action: 'initialize_bank', group_id: groupId });
+      if (!payload || typeof payload !== 'object' || !('bank' in payload)) throw new Error('Invalid guild bank response');
+      await fetchData();
+      return payload.bank as GuildBank;
+    }
 
     const { data, error: createError } = await supabase
       .from('guild_banks')
@@ -199,6 +269,13 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
   const updateBankSettings = async (settings: Partial<Pick<GuildBank, 'name' | 'description' | 'deposit_min_role' | 'withdraw_min_role'>>) => {
     if (!bank) throw new Error('Bank not initialized');
 
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'update_settings', group_id: groupId, settings });
+      await fetchData();
+      return;
+    }
+
     const { error: updateError } = await supabase
       .from('guild_banks')
       .update({ ...settings, updated_at: new Date().toISOString() })
@@ -212,6 +289,13 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
   // Deposit resources
   const deposit = async (data: ResourceTransactionData) => {
     if (!bank) throw new Error('Bank not initialized');
+
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'deposit', group_id: groupId, ...data });
+      await fetchData();
+      return;
+    }
 
     const { data: { user } } = await supabase.auth.getUser();
 
@@ -258,6 +342,13 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
   const withdraw = async (data: ResourceTransactionData) => {
     if (!bank) throw new Error('Bank not initialized');
 
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'withdraw', group_id: groupId, ...data });
+      await fetchData();
+      return;
+    }
+
     const { data: { user } } = await supabase.auth.getUser();
 
     const { data: existing } = await supabase
@@ -295,6 +386,13 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
   const adjustGold = async (amount: number, notes?: string) => {
     if (!bank) throw new Error('Bank not initialized');
 
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'adjust_gold', group_id: groupId, amount, notes });
+      await fetchData();
+      return;
+    }
+
     const { data: { user } } = await supabase.auth.getUser();
 
     const newBalance = bank.gold_balance + amount;
@@ -324,6 +422,13 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
   const createRequest = async (data: ResourceRequestData) => {
     if (!bank) throw new Error('Bank not initialized');
 
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'create_request', group_id: groupId, ...data });
+      await fetchData();
+      return;
+    }
+
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('Not authenticated');
 
@@ -341,6 +446,13 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
 
   // Approve request
   const approveRequest = async (requestId: string) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'approve_request', group_id: groupId, request_id: requestId });
+      await fetchData();
+      return;
+    }
+
     const { data: { user } } = await supabase.auth.getUser();
 
     await supabase
@@ -357,6 +469,13 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
 
   // Deny request
   const denyRequest = async (requestId: string) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'deny_request', group_id: groupId, request_id: requestId });
+      await fetchData();
+      return;
+    }
+
     const { data: { user } } = await supabase.auth.getUser();
 
     await supabase
@@ -373,6 +492,13 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
 
   // Fulfill request (withdraw and complete)
   const fulfillRequest = async (requestId: string) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'fulfill_request', group_id: groupId, request_id: requestId });
+      await fetchData();
+      return;
+    }
+
     const request = requests.find((r) => r.id === requestId);
     if (!request) throw new Error('Request not found');
 
@@ -423,4 +549,3 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
     refresh: fetchData,
   };
 }
-

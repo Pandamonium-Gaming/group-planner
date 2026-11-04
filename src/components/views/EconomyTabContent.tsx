@@ -27,6 +27,7 @@ export function EconomyTabContent({ groupId, isOfficer }: EconomyTabContentProps
     transactions,
     resourceCatalog,
     loading: bankLoading,
+    error: bankError,
     initializeBank,
     deposit,
     withdraw,
@@ -75,37 +76,40 @@ export function EconomyTabContent({ groupId, isOfficer }: EconomyTabContentProps
 
       {/* Content */}
       {subTab === 'bank' && (
-        bankLoading ? (
-          <div className="text-center py-8 text-slate-400">{t('common.loading')}</div>
-        ) : bank ? (
-          <GuildBankView
-            bank={bank}
-            inventory={inventory}
-            transactions={transactions}
-            resourceCatalog={resourceCatalog}
-            onDeposit={deposit}
-            onWithdraw={withdraw}
-            isOfficer={isOfficer}
-          />
-        ) : (
-          <div className="bg-slate-800/50 rounded-xl p-8 text-center">
-            <Coins className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-            <h3 className="text-lg font-medium text-slate-300 mb-2">
-              {t('bank.emptyInventory')}
-            </h3>
-            <p className="text-sm text-slate-500 mb-4">
-              {t('bank.emptyInventoryDesc')}
-            </p>
-            {isOfficer && (
-              <button
-                onClick={() => initializeBank()}
-                className="px-6 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-medium transition-colors"
-              >
-                {t('bank.title')}
-              </button>
-            )}
-          </div>
-        )
+        <>
+          {bankError && <p className="text-sm text-red-400" role="alert">{bankError}</p>}
+          {bankLoading ? (
+            <div className="text-center py-8 text-slate-400">{t('common.loading')}</div>
+          ) : bank ? (
+            <GuildBankView
+              bank={bank}
+              inventory={inventory}
+              transactions={transactions}
+              resourceCatalog={resourceCatalog}
+              onDeposit={deposit}
+              onWithdraw={withdraw}
+              isOfficer={isOfficer}
+            />
+          ) : (
+            <div className="bg-slate-800/50 rounded-xl p-8 text-center">
+              <Coins className="w-12 h-12 text-slate-600 mx-auto mb-3" />
+              <h3 className="text-lg font-medium text-slate-300 mb-2">
+                {t('bank.emptyInventory')}
+              </h3>
+              <p className="text-sm text-slate-500 mb-4">
+                {t('bank.emptyInventoryDesc')}
+              </p>
+              {isOfficer && !bankError && (
+                <button
+                  onClick={() => initializeBank()}
+                  className="px-6 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-medium transition-colors"
+                >
+                  {t('bank.title')}
+                </button>
+              )}
+            </div>
+          )}
+        </>
       )}
 
       {subTab === 'freeholds' && (
@@ -136,4 +140,3 @@ export function EconomyTabContent({ groupId, isOfficer }: EconomyTabContentProps
     </div>
   );
 }
-

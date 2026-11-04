@@ -675,6 +675,13 @@ leaders manage settings and memberships; active members with invite permission
 can invite groups, and only target-group Officers/Admins can respond to
 invitations or leave. Membership capacity and group roles are checked server-side.
 
+Guild bank reads, settings, inventory/gold transactions and resource requests
+also use signed PostgreSQL APIs. Deposits and withdrawals enforce effective
+permissions and the bank's configured minimum role; inventory changes and
+transaction records are atomic, as are gold adjustments and request fulfilment.
+Resource requests are limited to the caller's own group and characters, while
+review and fulfilment require bank-management permission.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,
