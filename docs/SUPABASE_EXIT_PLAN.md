@@ -368,9 +368,9 @@ Priority extraction buckets for PR-06:
 | Slice | Status | Primary owner | Supporting owners | Evidence / notes |
 | --- | --- | --- | --- | --- |
 | PR-06A Runtime decoupling | In progress | `@api-owner` | `@auth-owner`, `@qa-owner` | Priority hooks and settings/event/member surfaces |
-| PR-06B Containerized Postgres rehearsal | Not started | `@data-owner` | `@api-owner`, `@qa-owner` | `docker-compose.stack.yml`, `.env.stack.example` |
-| PR-06C Data migration + naming compatibility | Not started | `@data-owner` | `@api-owner`, `@qa-owner` | File-based dump/restore + `group` canonical naming |
-| PR-06D App cutover to canonical contracts | Not started | `@api-owner` | `@auth-owner`, `@data-owner`, `@qa-owner` | Read-first cutover, then writes, then stabilization |
+| PR-06B Containerized Postgres rehearsal | In progress | `@data-owner` | `@api-owner`, `@qa-owner` | PostgreSQL 17 rehearsal restored and verified; full app runtime not yet decoupled |
+| PR-06C Data migration + naming compatibility | In progress | `@data-owner` | `@api-owner`, `@qa-owner` | 58 development tables copied via file with exact content parity; Prisma baseline replays into a fresh database |
+| PR-06D App cutover to canonical contracts | In progress | `@api-owner` | `@auth-owner`, `@data-owner`, `@qa-owner` | Started read-first cutover by aligning signed-in group lookup projections across backends; writes and default routing remain staged |
 
 ### PR-06A First Work Slice (Wave 1 - Locked)
 

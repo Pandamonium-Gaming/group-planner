@@ -5,15 +5,24 @@ import { GET as getPublic } from '../public/route';
 import { GET as getMine } from '../mine/route';
 import { POST as postGroup } from '../route';
 import { auth } from '@/auth';
-import { findStandaloneGroupBySlug, listStandalonePublicGroups, listStandaloneUserGroups, searchStandalonePublicGroups } from '@/server/groups/group-repository';
+import {
+  findStandaloneGroupBySlug,
+  listStandalonePublicGroups,
+  listStandaloneUserGroups,
+  searchStandalonePublicGroups,
+  standaloneGroupLookupColumns,
+} from '@/server/groups/group-repository';
 import { createStandaloneGroup } from '@/server/groups/group-service';
 import { createClient } from '@supabase/supabase-js';
 
 jest.mock('@/auth', () => ({ auth: jest.fn() }));
 jest.mock('@/server/groups/group-service', () => ({ createStandaloneGroup: jest.fn() }));
 jest.mock('@/server/groups/group-repository', () => ({
-  findStandaloneGroupBySlug: jest.fn(), listStandalonePublicGroups: jest.fn(),
-  searchStandalonePublicGroups: jest.fn(), listStandaloneUserGroups: jest.fn(),
+  ...jest.requireActual('@/server/groups/group-repository'),
+  findStandaloneGroupBySlug: jest.fn(),
+  listStandalonePublicGroups: jest.fn(),
+  searchStandalonePublicGroups: jest.fn(),
+  listStandaloneUserGroups: jest.fn(),
 }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
 
@@ -45,6 +54,25 @@ it('looks up the requested group locally for a signed session', async () => {
   expect((await getBySlug(request())).status).toBe(404);
   expect(findStandaloneGroupBySlug).toHaveBeenCalledWith('example');
   expect(createClient).not.toHaveBeenCalled();
+});
+
+it('uses the same explicit safe group projection on the Supabase compatibility path', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  jest.mocked(auth).mockResolvedValue({ user: { id: 'local-user', discordId: null }, expires: '2099-01-01' });
+  const maybeSingle = jest.fn().mockResolvedValue({ data: { id: 'group-1', slug: 'example' }, error: null });
+  const eq = jest.fn().mockReturnValue({ maybeSingle });
+  const select = jest.fn().mockReturnValue({ eq });
+  const from = jest.fn().mockReturnValue({ select });
+  jest.mocked(createClient).mockReturnValue({ from } as never);
+
+  const response = await getBySlug(request());
+
+  expect(response.status).toBe(200);
+  expect(select).toHaveBeenCalledWith(standaloneGroupLookupColumns);
+  expect(standaloneGroupLookupColumns).not.toContain('*');
+  expect(standaloneGroupLookupColumns).not.toMatch(/webhook_url|role_id/i);
 });
 
 it('lists public groups without requiring a session or remote credentials', async () => {

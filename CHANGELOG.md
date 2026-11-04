@@ -106,6 +106,10 @@
 * Enforced saved-event authorization for every event notification path and honoured group permission overrides for Discord delivery and reposts.
 
 * Fixed missing WoW and v2 event notifications by using authenticated server-side game webhook and role fallbacks. Notification failures now warn without treating saved events or announcements as unsaved.
+
+### Security
+
+* Restricted signed-in group lookup to the same explicit allowlist on both backends; service-role queries no longer return group webhook URLs or notification role IDs.
 * Kept Discord announcement links and webhook log references in the game from which they were posted.
 
 * Prevented shared API session checks from invoking Auth.js on the legacy Supabase authentication stack, including group permission requests.

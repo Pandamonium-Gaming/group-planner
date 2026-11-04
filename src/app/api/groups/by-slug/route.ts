@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { createClient } from '@supabase/supabase-js';
 import { getDataBackend } from '@/server/data/backend';
-import { findStandaloneGroupBySlug } from '@/server/groups/group-repository';
+import { findStandaloneGroupBySlug, standaloneGroupLookupColumns } from '@/server/groups/group-repository';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -46,7 +46,7 @@ export async function GET(request: NextRequest) {
 
   const { data, error } = await supabaseAdmin
     .from('groups')
-    .select('*')
+    .select(standaloneGroupLookupColumns)
     .eq('slug', slug)
     .maybeSingle();
 
