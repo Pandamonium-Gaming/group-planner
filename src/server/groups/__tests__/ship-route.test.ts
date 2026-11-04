@@ -15,9 +15,12 @@ const { auth } = jest.requireMock('@/auth') as { auth: jest.Mock };
 const mockRead = jest.mocked(readStandaloneShips);
 const mockMutate = jest.mocked(mutateStandaloneShip);
 const originalBackend = process.env.APP_DATA_BACKEND;
+const originalSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const originalSupabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-const request = (body: unknown = {}, badJson = false) => ({
-  nextUrl: new URL('http://localhost/api/group/ships-overview?group_id=group-1'),
+const request = (body: unknown = {}, badJson = false, url = 'http://localhost/api/group/ships-overview?group_id=group-1') => ({
+  url,
+  nextUrl: new URL(url),
   json: async () => { if (badJson) throw new SyntaxError('Bad JSON'); return body; },
 }) as NextRequest;
 
@@ -30,6 +33,10 @@ beforeEach(() => {
 afterEach(() => {
   if (originalBackend === undefined) delete process.env.APP_DATA_BACKEND;
   else process.env.APP_DATA_BACKEND = originalBackend;
+  if (originalSupabaseUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+  else process.env.NEXT_PUBLIC_SUPABASE_URL = originalSupabaseUrl;
+  if (originalSupabaseServiceRoleKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  else process.env.SUPABASE_SERVICE_ROLE_KEY = originalSupabaseServiceRoleKey;
   jest.restoreAllMocks();
 });
 
@@ -54,6 +61,51 @@ it('uses the signed identity and Star Citizen scope for all standalone ship rout
   expect(mockMutate).toHaveBeenCalledWith('signed-user', body, 'add');
   expect(mockMutate).toHaveBeenCalledWith('signed-user', body, 'delete');
   expect(createClient).not.toHaveBeenCalled();
+});
+
+it('rejects non-Star-Citizen overview requests in the legacy path', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  const response = await GET(request({}, false, 'http://localhost/api/group/ships-overview?group_id=group-1&game_slug=wowforever'));
+
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: 'Ships require Star Citizen' });
+  expect(mockRead).not.toHaveBeenCalled();
+  expect(createClient).not.toHaveBeenCalled();
+});
+
+it('requires an approved legacy membership and reads only Star Citizen characters', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  const membershipQuery = {
+    eq: jest.fn(),
+    maybeSingle: jest.fn().mockResolvedValue({ data: { role: 'member' }, error: null }),
+  };
+  membershipQuery.eq.mockReturnValue(membershipQuery);
+  const characterQuery = {
+    eq: jest.fn(),
+    order: jest.fn(),
+    then: (resolve: (value: { data: never[]; error: null }) => unknown) => resolve({ data: [], error: null }),
+  };
+  characterQuery.eq.mockReturnValue(characterQuery);
+  characterQuery.order.mockReturnValue(characterQuery);
+  const characterSelect = jest.fn(() => characterQuery);
+  const from = jest.fn((table: string) => {
+    if (table === 'group_members') return { select: jest.fn(() => membershipQuery) };
+    if (table === 'members') return { select: characterSelect };
+    throw new Error(`Unexpected table: ${table}`);
+  });
+  jest.mocked(createClient).mockReturnValue({ from } as never);
+
+  const response = await GET(request());
+
+  expect(response.status).toBe(200);
+  expect(characterQuery.eq).toHaveBeenCalledWith('game_slug', 'starcitizen');
+
+  membershipQuery.maybeSingle.mockResolvedValueOnce({ data: { role: 'pending' }, error: null });
+  const pendingResponse = await GET(request());
+  expect(pendingResponse.status).toBe(403);
+  expect(characterSelect).toHaveBeenCalledTimes(1);
 });
 
 it('reports malformed requests, domain errors and unexpected failures without a remote fallback or leaked details', async () => {
