@@ -14,8 +14,11 @@ const { auth } = jest.requireMock('@/auth') as { auth: jest.Mock };
 const mockRead = jest.mocked(readStandaloneBuilds);
 const mockMutate = jest.mocked(mutateStandaloneBuild);
 const originalBackend = process.env.APP_DATA_BACKEND;
+const originalSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const originalSupabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 const request = (body: unknown = {}, query = '', badJson = false) => ({
+  url: `http://localhost/api/group/builds${query}`,
   nextUrl: new URL(`http://localhost/api/group/builds${query}`),
   json: async () => { if (badJson) throw new SyntaxError('Bad JSON'); return body; },
 }) as NextRequest;
@@ -29,6 +32,10 @@ beforeEach(() => {
 afterEach(() => {
   if (originalBackend === undefined) delete process.env.APP_DATA_BACKEND;
   else process.env.APP_DATA_BACKEND = originalBackend;
+  if (originalSupabaseUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+  else process.env.NEXT_PUBLIC_SUPABASE_URL = originalSupabaseUrl;
+  if (originalSupabaseKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  else process.env.SUPABASE_SERVICE_ROLE_KEY = originalSupabaseKey;
   jest.restoreAllMocks();
 });
 
@@ -53,6 +60,68 @@ it('uses signed application identity for reads, comments and mutations', async (
   expect((await POST(request(body))).status).toBe(200);
   expect(mockMutate).toHaveBeenCalledWith('signed-user', body);
   expect(createClient).not.toHaveBeenCalled();
+});
+
+it('only includes guild builds for eligible group members in service-role reads', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  const membershipQuery = {
+    eq: jest.fn(),
+    maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+  };
+  membershipQuery.eq.mockReturnValue(membershipQuery);
+  const buildsQuery = {
+    order: jest.fn(),
+    or: jest.fn(),
+    limit: jest.fn().mockResolvedValue({ data: [], error: null }),
+  };
+  buildsQuery.order.mockReturnValue(buildsQuery);
+  buildsQuery.or.mockReturnValue(buildsQuery);
+  const buildSelect = jest.fn().mockReturnValue(buildsQuery);
+  const from = jest.fn((table: string) => {
+    if (table === 'group_members') return { select: jest.fn(() => membershipQuery) };
+    if (table === 'builds') return { select: buildSelect };
+    if (table === 'build_likes') {
+      return { select: jest.fn(() => ({ eq: jest.fn().mockResolvedValue({ data: [], error: null }) })) };
+    }
+    throw new Error(`Unexpected table in test mock: ${table}`);
+  });
+  jest.mocked(createClient).mockReturnValue({ from } as never);
+
+  const response = await GET(request({}, '?group_id=group-1'));
+
+  expect(response.status).toBe(200);
+  expect(buildsQuery.or).toHaveBeenCalledWith('visibility.eq.public,created_by.eq.signed-user');
+  expect(buildSelect).toHaveBeenCalledWith(expect.stringContaining('users:created_by'));
+
+  membershipQuery.maybeSingle.mockResolvedValueOnce({ data: { role: 'member' }, error: null });
+  const memberResponse = await GET(request({}, '?group_id=group-1'));
+  expect(memberResponse.status).toBe(200);
+  expect(buildsQuery.or).toHaveBeenLastCalledWith(
+    'visibility.eq.public,created_by.eq.signed-user,and(visibility.eq.guild,group_id.eq.group-1)'
+  );
+});
+
+it('does not expose comments for a build the requester cannot read', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  const buildQuery = {
+    eq: jest.fn(),
+    maybeSingle: jest.fn().mockResolvedValue({
+      data: { visibility: 'private', created_by: 'another-user', group_id: null },
+      error: null,
+    }),
+  };
+  buildQuery.eq.mockReturnValue(buildQuery);
+  const from = jest.fn().mockReturnValue({ select: jest.fn(() => buildQuery) });
+  jest.mocked(createClient).mockReturnValue({ from } as never);
+
+  const response = await GET(request({}, '?comments_for=private-build'));
+
+  expect(response.status).toBe(404);
+  expect(from).toHaveBeenCalledTimes(1);
 });
 
 it('surfaces domain and malformed-request errors without leaking unexpected failures', async () => {

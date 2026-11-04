@@ -20,6 +20,26 @@ async function resolveSessionUserId() {
   return session?.user?.id || null;
 }
 
+async function canReadGuildBuilds(
+  supabaseAdmin: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  userId: string | null,
+  groupId: string | null
+) {
+  if (!userId || !groupId) return { allowed: false, error: null };
+  const { data, error } = await supabaseAdmin
+    .from('group_members')
+    .select('role')
+    .eq('group_id', groupId)
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  const membership = data as { role: string } | null;
+  return {
+    allowed: !!membership && ['admin', 'officer', 'member'].includes(membership.role),
+    error: error?.message ?? null,
+  };
+}
+
 type BuildMutationPayload =
   | {
       action: 'create';
@@ -68,6 +88,33 @@ export async function GET(request: NextRequest) {
   const currentUserId = await resolveSessionUserId();
 
   if (commentsBuildId) {
+    const { data: build, error: buildError } = await supabaseAdmin
+      .from('builds')
+      .select('visibility, created_by, group_id')
+      .eq('id', commentsBuildId)
+      .maybeSingle();
+
+    if (buildError) {
+      return NextResponse.json({ error: 'Failed to load build', details: buildError.message }, { status: 500 });
+    }
+
+    if (!build) {
+      return NextResponse.json({ error: 'Build not found' }, { status: 404 });
+    }
+
+    let canReadComments = build.visibility === 'public' || build.created_by === currentUserId;
+    if (!canReadComments && build.visibility === 'guild' && build.group_id) {
+      const access = await canReadGuildBuilds(supabaseAdmin, currentUserId, build.group_id);
+      if (access.error) {
+        return NextResponse.json({ error: 'Failed to verify build visibility', details: access.error }, { status: 500 });
+      }
+      canReadComments = access.allowed;
+    }
+
+    if (!canReadComments) {
+      return NextResponse.json({ error: 'Build not found' }, { status: 404 });
+    }
+
     const { data, error } = await supabaseAdmin
       .from('build_comments')
       .select(`
@@ -98,14 +145,21 @@ export async function GET(request: NextRequest) {
     .order('likes_count', { ascending: false });
 
   if (currentUserId && groupId) {
-    query = query.or(`visibility.eq.public,created_by.eq.${currentUserId},and(visibility.eq.guild,group_id.eq.${groupId})`);
+    const access = await canReadGuildBuilds(supabaseAdmin, currentUserId, groupId);
+    if (access.error) {
+      return NextResponse.json({ error: 'Failed to verify build visibility', details: access.error }, { status: 500 });
+    }
+    const visibilityFilter = access.allowed
+      ? `visibility.eq.public,created_by.eq.${currentUserId},and(visibility.eq.guild,group_id.eq.${groupId})`
+      : `visibility.eq.public,created_by.eq.${currentUserId}`;
+    query = query.or(visibilityFilter);
   } else if (currentUserId) {
     query = query.or(`visibility.eq.public,created_by.eq.${currentUserId}`);
   } else {
     query = query.eq('visibility', 'public');
   }
 
-  const { data, error } = await query.limit(100);
+  const { data, error } = await query.order('id', { ascending: true }).limit(100);
   if (error) {
     return NextResponse.json({ error: 'Failed to load builds', details: error.message }, { status: 500 });
   }
