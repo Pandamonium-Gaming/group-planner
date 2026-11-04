@@ -111,6 +111,7 @@
 
 * Restricted signed-in group lookup to the same explicit allowlist on both backends; service-role queries no longer return group webhook URLs or notification role IDs.
 * Aligned recruitment-application reads across backends with an explicit field allowlist instead of returning every database column.
+* Aligned permission-override reads across backends with an explicit shared projection, including the supported guild-bank management permission.
 * Kept Discord announcement links and webhook log references in the game from which they were posted.
 
 * Prevented shared API session checks from invoking Auth.js on the legacy Supabase authentication stack, including group permission requests.

@@ -4,6 +4,7 @@ import { auth } from '@/auth';
 import { PERMISSIONS, DEFAULT_ROLE_PERMISSIONS } from '@/lib/permissions';
 import { getPrisma } from '@/server/data/prisma';
 import { groupLock, memberId, memberObject, MemberRequestError } from '@/server/groups/member-request';
+import { permissionOverrideSelect } from './override-contract';
 
 export async function standaloneOverrideRequest(request: NextRequest, mutation = false) {
   try {
@@ -19,7 +20,9 @@ export async function standaloneOverrideRequest(request: NextRequest, mutation =
       if (mutation) await groupLock(tx, groupId, userId);
       const membership = await tx.group_members.findUnique({ where: { group_id_user_id: { group_id: groupId, user_id: userId } } });
       if (!membership || membership.role === 'pending' || (mutation && membership.role !== 'admin')) throw new MemberRequestError(403, 'Forbidden');
-      if (!body) return { permissions: await tx.group_permission_overrides.findMany({ where: { group_id: groupId }, orderBy: { role: 'asc' } }) };
+      if (!body) return { permissions: await tx.group_permission_overrides.findMany({
+        where: { group_id: groupId }, orderBy: { role: 'asc' }, select: permissionOverrideSelect,
+      }) };
       const roles = memberObject(body.rolePermissions);
       if (!Object.keys(roles).length) throw new MemberRequestError(400, 'Invalid permission roles');
       let saved = 0;

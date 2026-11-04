@@ -3,6 +3,10 @@ import { NextRequest } from 'next/server';
 import { GET, POST } from '../route';
 import { getPrisma } from '@/server/data/prisma';
 import { createClient } from '@supabase/supabase-js';
+import {
+  permissionOverrideColumns,
+  permissionOverrideSelect,
+} from '@/server/permissions/override-contract';
 jest.mock('next/server', () => ({
   NextResponse: { json: (body: unknown, init?: ResponseInit) => ({ status: init?.status ?? 200, json: async () => body }) },
 }));
@@ -15,7 +19,8 @@ const backend = process.env.APP_DATA_BACKEND;
 const tx = { $queryRaw: jest.fn().mockResolvedValue([]), group_members: { findUnique: jest.fn() },
   group_permission_overrides: { findMany: jest.fn(), upsert: jest.fn() } };
 const transaction = jest.fn(async (callback: (database: typeof tx) => Promise<unknown>) => callback(tx));
-const request = (rolePermissions: unknown) => ({ nextUrl: new URL(`http://localhost/api/group/permissions?group_id=${id}`),
+const request = (rolePermissions: unknown) => ({ url: `http://localhost/api/group/permissions?group_id=${id}`,
+  nextUrl: new URL(`http://localhost/api/group/permissions?group_id=${id}`),
   json: async () => ({ groupId: id, rolePermissions }) }) as unknown as NextRequest;
 beforeEach(() => {
   jest.clearAllMocks();
@@ -41,8 +46,39 @@ it('persists dedicated permission booleans transactionally and supports standalo
     update: { events_manage_rsvps: true },
   });
   expect((await GET(request({}))).status).toBe(200);
+  expect(tx.group_permission_overrides.findMany).toHaveBeenCalledWith({
+    where: { group_id: id }, orderBy: { role: 'asc' }, select: permissionOverrideSelect,
+  });
   expect(getPrisma).toHaveBeenCalled();
   expect(createClient).not.toHaveBeenCalled();
+});
+it('uses the standalone permission projection for legacy Supabase reads', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+
+  const membershipQuery: Record<string, jest.Mock> = {};
+  membershipQuery.eq = jest.fn(() => membershipQuery as never);
+  membershipQuery.single = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null });
+  const overrideQuery: Record<string, jest.Mock> = {};
+  overrideQuery.eq = jest.fn(() => overrideQuery as never);
+  overrideQuery.order = jest.fn().mockResolvedValue({ data: [], error: null });
+  const overrideSelect = jest.fn(() => overrideQuery);
+  const client = {
+    from: jest.fn((table: string) => {
+      if (table === 'group_members') return { select: jest.fn(() => membershipQuery) };
+      if (table === 'group_permission_overrides') return { select: overrideSelect };
+      throw new Error(`Unexpected table in test mock: ${table}`);
+    }),
+  };
+  jest.mocked(createClient).mockReturnValue(client as never);
+
+  const response = await GET(request({}));
+
+  expect(response.status).toBe(200);
+  expect(overrideSelect).toHaveBeenCalledWith(permissionOverrideColumns);
+  expect(permissionOverrideColumns).not.toContain('*');
+  expect(permissionOverrideColumns.split(', ').sort()).toEqual(Object.keys(permissionOverrideSelect).sort());
 });
 it('requires signed admin membership for writes, forbids immutable/unknown roles and malformed values', async () => {
   auth.mockResolvedValue(null);

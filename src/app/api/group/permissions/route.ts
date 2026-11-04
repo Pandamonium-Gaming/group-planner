@@ -4,6 +4,7 @@ import { GroupRole } from '@/lib/permissions';
 import { auth } from '@/auth';
 import { getDataBackend } from '@/server/data/backend';
 import { standaloneOverrideRequest } from '@/server/permissions/override-route';
+import { permissionOverrideColumns } from '@/server/permissions/override-contract';
 
 interface PostgrestErrorWithDetails {
   code?: string;
@@ -74,6 +75,7 @@ export type PermissionOverrides = {
   settings_view_permissions: boolean;
   created_at: string;
   updated_at: string;
+  guild_bank_manage: boolean | null;
 };
 
 async function resolveRequestUserId(request: NextRequest): Promise<string | null> {
@@ -140,7 +142,7 @@ export async function GET(request: NextRequest) {
     // Fetch permission overrides - may not exist if table hasn't been created yet
     const { data, error } = await supabaseAdmin
       .from('group_permission_overrides')
-      .select('*')
+      .select(permissionOverrideColumns)
       .eq('group_id', groupId)
       .order('role', { ascending: true });
 
