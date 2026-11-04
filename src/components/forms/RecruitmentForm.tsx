@@ -7,6 +7,7 @@ import { ARCHETYPES } from '@/lib/characters';
 import { GAMES, getAllGames, GameId } from '@/lib/games';
 import { ROR_CLASSES } from '@/games/returnofreckooning/config';
 import { WOW_FOREVER_CLASSES } from '@/games/wowforever/config';
+import { getClientAuthStack } from '@/lib/authStack';
 
 export interface RecruitmentGameRow {
   game_slug: string;
@@ -96,19 +97,29 @@ export function RecruitmentForm({
     };
 
     try {
-      const { error: submitError } = await supabase
-        .from('recruitment_applications')
-        .insert(applicationData)
-        .select();
+      if (getClientAuthStack() === 'v2') {
+        const response = await fetch('/api/recruitment-applications', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(applicationData),
+        });
+        const result = await response.json().catch(() => ({})) as { error?: string };
+        if (!response.ok) throw new Error(result.error || `Application failed (${response.status})`);
+      } else {
+        const { error: submitError } = await supabase
+          .from('recruitment_applications')
+          .insert(applicationData)
+          .select();
 
-      if (submitError) {
-        console.error('[RecruitmentForm] Submit error:', submitError);
-        throw submitError;
+        if (submitError) {
+          console.error('[RecruitmentForm] Submit error:', submitError);
+          throw submitError;
+        }
       }
       onSuccess();
     } catch (err) {
       console.error('[RecruitmentForm] Error:', err);
-      setError('Failed to submit application. Please try again.');
+      setError(err instanceof Error ? err.message : 'Failed to submit application. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -300,4 +311,3 @@ export function RecruitmentForm({
     </div>
   );
 }
-

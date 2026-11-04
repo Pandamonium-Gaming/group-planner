@@ -4,6 +4,7 @@ jest.mock('next/server', () => ({
   NextResponse: { json: (body: unknown, init?: ResponseInit) => ({ status: init?.status ?? 200, json: async () => body }) },
 }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
+jest.mock('@/server/groups/public-service', () => ({ readStandalonePublicGroup: jest.fn() }));
 const { createClient } = jest.requireMock('@supabase/supabase-js') as { createClient: jest.Mock };
 
 function chain(result: unknown) {

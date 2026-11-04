@@ -1,13 +1,17 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { RecruitmentForm } from '../RecruitmentForm';
+import { getClientAuthStack } from '@/lib/authStack';
 
 const insert = jest.fn();
+const mockFetch = jest.fn();
+const originalFetch = global.fetch;
 jest.mock('@/lib/supabase', () => ({
   supabase: {
     from: jest.fn(() => ({ insert: (...a: unknown[]) => ({ select: () => insert(...a) }) })),
   },
 }));
+jest.mock('@/lib/authStack', () => ({ getClientAuthStack: jest.fn() }));
 
 const rows = (...r: Array<[string, boolean?]>) => r.map(([game_slug, archived]) => ({ game_slug, archived: !!archived }));
 
@@ -20,7 +24,15 @@ function setup(groupGames: Array<{ game_slug: string; archived: boolean }>) {
 }
 const submit = () => fireEvent.click(screen.getByRole('button', { name: /submit/i }));
 
-beforeEach(() => insert.mockReset());
+beforeEach(() => {
+  insert.mockReset();
+  mockFetch.mockReset();
+  global.fetch = mockFetch;
+  jest.mocked(getClientAuthStack).mockReturnValue('v1');
+});
+afterEach(() => {
+  global.fetch = originalFetch;
+});
 
 it('preselects the only game and saves game_slug', async () => {
   setup(rows(['wowforever']));
@@ -88,4 +100,31 @@ it('hides the class field for games with no class list', () => {
 it('treats the legacy star-citizen row as starcitizen', () => {
   setup(rows(['star-citizen']));
   expect(screen.getByText('Star Citizen')).toBeInTheDocument();
+});
+
+it('submits through the standalone API in v2 without writing through Supabase', async () => {
+  jest.mocked(getClientAuthStack).mockReturnValue('v2');
+  mockFetch.mockResolvedValue({ ok: true, status: 201, json: async () => ({ success: true }) });
+  const { onSuccess } = setup(rows(['wowforever']));
+  submit();
+
+  await waitFor(() => expect(mockFetch).toHaveBeenCalledWith(
+    '/api/recruitment-applications',
+    expect.objectContaining({ method: 'POST' }),
+  ));
+  expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toMatchObject({
+    group_id: 'g1', game_slug: 'wowforever', discord_username: 'bob',
+  });
+  expect(insert).not.toHaveBeenCalled();
+  expect(onSuccess).toHaveBeenCalled();
+});
+
+it('shows standalone application errors without retrying Supabase', async () => {
+  jest.mocked(getClientAuthStack).mockReturnValue('v2');
+  mockFetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: 'Recruitment is closed' }) });
+  setup(rows(['wowforever']));
+  submit();
+
+  expect(await screen.findByText('Recruitment is closed')).toBeInTheDocument();
+  expect(insert).not.toHaveBeenCalled();
 });

@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { getDataBackend } from '@/server/data/backend';
+import { MemberRequestError } from '@/server/groups/member-request';
+import { readStandalonePublicGroup } from '@/server/groups/public-service';
 
 // Create service role client only if key is available
 function getSupabaseAdmin() {
@@ -19,6 +22,18 @@ export async function GET(request: NextRequest) {
 
   if (!clanSlug) {
     return NextResponse.json({ error: 'Missing slug' }, { status: 400 });
+  }
+
+  if (getDataBackend() === 'postgres') {
+    try {
+      return NextResponse.json(await readStandalonePublicGroup(clanSlug));
+    } catch (error) {
+      if (error instanceof MemberRequestError) {
+        return NextResponse.json({ error: error.message }, { status: error.status });
+      }
+      console.error('[clan-public] Standalone public group read failed:', error);
+      return NextResponse.json({ error: 'Failed to load public group' }, { status: 500 });
+    }
   }
 
   const supabaseAdmin = getSupabaseAdmin();
@@ -88,4 +103,3 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Server error' }, { status: 500 });
   }
 }
-

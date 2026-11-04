@@ -678,6 +678,13 @@ The signed-in home page loads approved group memberships from the app-owned
 `/api/groups/mine` endpoint in standalone mode; pending group requests are not
 included.
 
+Public group profile summaries and recruitment application submissions also
+use standalone PostgreSQL. The public endpoint returns an explicit group
+projection, configured games and summary counts without exposing private group
+settings or credentials. Application submissions are size- and field-bounded
+and recheck public/recruitment state and enabled games under a transaction lock;
+v1 retains the existing Supabase implementation.
+
 Party lists and party/roster mutations also use signed PostgreSQL APIs in
 standalone mode. Effective party permissions are checked server-side; roster
 assignments cannot attach characters from another group.
