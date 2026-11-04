@@ -41,6 +41,7 @@ export function SiegeTabContent({ groupId, characters, userId }: SiegeTabContent
     leaderboard,
     lootHistory,
     loading: lootLoading,
+    error: lootError,
     distributeLoot,
   } = useLootSystem(groupId);
 
@@ -102,6 +103,9 @@ export function SiegeTabContent({ groupId, characters, userId }: SiegeTabContent
       </div>
 
       {/* Content */}
+      {lootError && (subTab === 'dkp' || subTab === 'loot') && (
+        <p className="text-sm text-red-400" role="alert">{lootError}</p>
+      )}
       {subTab === 'roster' && (
         <div className="space-y-4">
           {loading ? (
@@ -180,4 +184,3 @@ export function SiegeTabContent({ groupId, characters, userId }: SiegeTabContent
     </div>
   );
 }
-

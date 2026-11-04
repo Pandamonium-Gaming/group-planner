@@ -682,6 +682,12 @@ transaction records are atomic, as are gold adjustments and request fulfilment.
 Resource requests are limited to the caller's own group and characters, while
 review and fulfilment require bank-management permission.
 
+Loot-system settings, DKP balances and loot history also use signed PostgreSQL
+APIs. Group Members can read the leaderboard and history; only Admins and
+Officers can change settings, award/deduct points, record loot or distribute
+drops. Character and siege references must belong to the same group, and DKP
+balances, audit entries, loot awards and bulk point awards are transactional.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,

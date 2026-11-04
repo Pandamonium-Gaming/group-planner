@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { getClientAuthStack } from '@/lib/authStack';
 import {
   LootSystem,
   LootSystemType,
@@ -73,10 +74,38 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
   const [lootHistory, setLootHistory] = useState<LootHistoryWithDetails[]>([]);
   const [loading, setLoading] = useState(() => groupId !== null);
   const [error, setError] = useState<string | null>(null);
+  const canUseV2Api = getClientAuthStack() === 'v2';
+
+  const callApi = useCallback(async (body: Record<string, unknown>) => {
+    setError(null);
+    try {
+      const response = await fetch('/api/group/loot', {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      let payload: unknown;
+      try { payload = await response.json(); } catch { throw new Error('Invalid JSON response from loot API'); }
+      if (!response.ok) {
+        const message = payload && typeof payload === 'object' && 'error' in payload
+          && typeof payload.error === 'string' ? payload.error : `Loot request failed (${response.status})`;
+        throw new Error(message);
+      }
+      return payload;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Loot request failed');
+      throw err;
+    }
+  }, []);
 
   // Fetch loot system and data
   const fetchData = useCallback(async () => {
     if (!groupId) {
+      setLootSystem(null);
+      setLeaderboard([]);
+      setLootHistory([]);
       setLoading(false);
       return;
     }
@@ -85,6 +114,28 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
     setError(null);
 
     try {
+      if (canUseV2Api) {
+        const response = await fetch(`/api/group/loot?group_id=${encodeURIComponent(groupId)}`, {
+          credentials: 'include', cache: 'no-store',
+        });
+        let payload: unknown;
+        try { payload = await response.json(); } catch { throw new Error('Invalid JSON response from loot API'); }
+        if (!response.ok) {
+          const message = payload && typeof payload === 'object' && 'error' in payload
+            && typeof payload.error === 'string' ? payload.error : `Failed to load loot data (${response.status})`;
+          throw new Error(message);
+        }
+        if (!payload || typeof payload !== 'object' || !('lootSystem' in payload)
+          || !('leaderboard' in payload) || !('lootHistory' in payload)
+          || !Array.isArray(payload.leaderboard) || !Array.isArray(payload.lootHistory)) {
+          throw new Error('Invalid loot response');
+        }
+        setLootSystem(payload.lootSystem as LootSystem | null);
+        setLeaderboard(payload.leaderboard as DKPPointsWithCharacter[]);
+        setLootHistory(payload.lootHistory as LootHistoryWithDetails[]);
+        return;
+      }
+
       // Fetch active loot system for clan
       const { data: systemData, error: systemError } = await supabase
         .from('loot_systems')
@@ -197,11 +248,16 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
       setLootHistory(transformedHistory);
     } catch (err) {
       console.error('Error fetching loot system:', err);
+      if (canUseV2Api) {
+        setLootSystem(null);
+        setLeaderboard([]);
+        setLootHistory([]);
+      }
       setError(err instanceof Error ? err.message : 'Failed to load loot system');
     } finally {
       setLoading(false);
     }
-  }, [groupId]);
+  }, [canUseV2Api, groupId]);
 
   // Initial fetch
   useEffect(() => {
@@ -215,6 +271,13 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
   // Create loot system
   const createSystem = async (data: LootSystemData): Promise<LootSystem> => {
     if (!groupId) throw new Error('No clan selected');
+
+    if (canUseV2Api) {
+      const payload = await callApi({ action: 'create_system', group_id: groupId, system: data });
+      if (!payload || typeof payload !== 'object' || !('lootSystem' in payload)) throw new Error('Invalid loot response');
+      await fetchData();
+      return payload.lootSystem as LootSystem;
+    }
 
     const { data: newSystem, error: createError } = await supabase
       .from('loot_systems')
@@ -236,6 +299,13 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
   const updateSystem = async (data: Partial<LootSystemData>) => {
     if (!lootSystem) throw new Error('No loot system configured');
 
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'update_system', group_id: groupId, changes: data });
+      await fetchData();
+      return;
+    }
+
     const { error: updateError } = await supabase
       .from('loot_systems')
       .update({ ...data, updated_at: new Date().toISOString() })
@@ -249,6 +319,13 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
   // Award points to a character
   const awardPoints = async (data: DKPAdjustmentData) => {
     if (!lootSystem) throw new Error('No loot system configured');
+
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'award_points', group_id: groupId, adjustment: data });
+      await fetchData();
+      return;
+    }
 
     // Upsert DKP points
     const { data: existing } = await supabase
@@ -309,6 +386,13 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
   const deductPoints = async (data: DKPAdjustmentData) => {
     if (!lootSystem) throw new Error('No loot system configured');
 
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'deduct_points', group_id: groupId, adjustment: data });
+      await fetchData();
+      return;
+    }
+
     const { data: existing } = await supabase
       .from('dkp_points')
       .select('id, current_points, spent_total')
@@ -342,6 +426,14 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
 
   // Award points to multiple characters
   const awardBulkPoints = async (characterIds: string[], amount: number, reason: string) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      if (!lootSystem) throw new Error('No loot system configured');
+      await callApi({ action: 'award_bulk_points', group_id: groupId, character_ids: characterIds, amount, reason });
+      await fetchData();
+      return;
+    }
+
     for (const characterId of characterIds) {
       await awardPoints({ character_id: characterId, amount, reason });
     }
@@ -350,6 +442,13 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
   // Record a loot drop
   const recordLoot = async (data: LootRecordData) => {
     if (!lootSystem) throw new Error('No loot system configured');
+
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'record_loot', group_id: groupId, loot: data });
+      await fetchData();
+      return;
+    }
 
     const { data: { user } } = await supabase.auth.getUser();
 
@@ -378,6 +477,13 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
 
   // Distribute existing loot to a character
   const distributeLoot = async (lootId: string, characterId: string, dkpCost: number) => {
+    if (canUseV2Api) {
+      if (!groupId) throw new Error('No clan selected');
+      await callApi({ action: 'distribute_loot', group_id: groupId, loot_id: lootId, character_id: characterId, dkp_cost: dkpCost });
+      await fetchData();
+      return;
+    }
+
     const { data: { user } } = await supabase.auth.getUser();
 
     const { data: loot, error: fetchError } = await supabase
@@ -428,4 +534,3 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
     refresh: fetchData,
   };
 }
-
