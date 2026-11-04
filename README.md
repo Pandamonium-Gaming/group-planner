@@ -541,6 +541,41 @@ Keep `APP_DATA_BACKEND` unset on current deployments. Do not start a mixed
 standalone/Supabase application or switch production flags until all runtime
 paths, storage migration and interactive OAuth validation have passed.
 
+#### Standalone group icons (MinIO)
+
+Standalone group-icon uploads use a private S3-compatible bucket, served back
+through the app so browsers never receive object-store credentials. An optional
+Compose overlay runs MinIO when the `standalone` profile is enabled:
+
+```powershell
+Copy-Item .env.minio.example .env.minio
+# Replace all example credentials in .env.minio with unique, strong secrets.
+# Set matching S3_ACCESS_KEY and S3_SECRET_KEY in .env.local.
+# Set S3_ENDPOINT=http://minio:9000, S3_REGION=us-east-1,
+# and S3_BUCKET=group-icons in .env.local.
+docker compose -f docker-compose.yml -f docker-compose.minio.yml --profile standalone up -d --build
+```
+
+For the app to use standalone uploads, configure its local environment for the
+standalone PostgreSQL/Auth.js path (`APP_DATA_BACKEND=postgres`,
+`AUTH_STACK=v2` and `NEXT_PUBLIC_AUTH_STACK=v2`) as described above; do not
+change those flags on current deployments.
+
+The MinIO API and console are bound to loopback ports 9000 and 9001. MinIO data
+persists in the `minio_data` volume. The one-shot initializer creates the
+private `group-icons` bucket and a bucket-scoped application credential; the
+application credential may read, write and delete objects only in that bucket.
+For deployments with an externally managed MinIO/S3 service, configure
+`S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY`
+with a bucket-scoped account instead. Pin the MinIO and MinIO Client image
+versions with `MINIO_IMAGE` and `MINIO_MC_IMAGE` in Compose's interpolation
+environment (for example, the project `.env` file) when deploying.
+
+Uploads are limited to 5 MB and JPEG, PNG, GIF or WebP content. Existing
+`group_icon_url` values that still point to Supabase Storage remain unchanged;
+copy existing objects to the standalone bucket before disabling the legacy
+storage service.
+
 The standalone profile GET/PATCH, public group listing, signed-in group lookup
 and permission endpoint now use PostgreSQL services. Profile writes target only
 the signed session's application account; group discovery excludes webhook

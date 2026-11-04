@@ -1,8 +1,9 @@
 "use client";
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuthContext } from '@/components/auth/AuthProvider';
 import { supabase } from '@/lib/supabase';
 import { updateClanIconUrl } from '@/lib/auth';
+import { getClientAuthStack } from '@/lib/authStack';
 
 // Use env var for bucket name, fallback to 'aoc-guild-icons'
 const GUILD_ICON_BUCKET = process.env.NEXT_PUBLIC_GUILD_ICON_BUCKET || 'aoc-guild-icons';
@@ -45,26 +46,44 @@ export function GuildIconUploader({ groupId, currentUrl, onUploaded }: GuildIcon
       return;
     }
     setUploading(true);
-    const filePath = `${groupId}/icon.png`;
-    const { error } = await supabase.storage
-      .from(GUILD_ICON_BUCKET)
-      .upload(filePath, file, { upsert: true });
-    if (error) {
-      setError('Upload failed! ' + (error.message || ''));
-      setUploading(false);
-      return;
-    }
-    const { data } = supabase.storage.from(GUILD_ICON_BUCKET).getPublicUrl(filePath);
-    if (data?.publicUrl) {
-      await updateClanIconUrl(groupId, data.publicUrl);
-      setUploadedIconUrl(data.publicUrl);
+    try {
+      let publicUrl: string;
+      if (getClientAuthStack() === 'v2') {
+        const form = new FormData();
+        form.set('group_id', groupId);
+        form.set('file', file);
+        const response = await fetch('/api/group/icon', {
+          method: 'POST',
+          credentials: 'include',
+          body: form,
+        });
+        const result = await response.json().catch(() => ({})) as { url?: string; error?: string };
+        if (!response.ok || !result.url) {
+          throw new Error(result.error || 'Upload failed');
+        }
+        publicUrl = result.url;
+      } else {
+        const filePath = `${groupId}/icon.png`;
+        const { error } = await supabase.storage
+          .from(GUILD_ICON_BUCKET)
+          .upload(filePath, file, { upsert: true });
+        if (error) throw new Error(error.message || 'Upload failed');
+        const { data } = supabase.storage.from(GUILD_ICON_BUCKET).getPublicUrl(filePath);
+        if (!data?.publicUrl) throw new Error('Could not create public icon URL');
+        await updateClanIconUrl(groupId, data.publicUrl);
+        publicUrl = data.publicUrl;
+      }
+
+      setUploadedIconUrl(publicUrl);
       setSuccess('Icon uploaded successfully!');
-      if (onUploaded) onUploaded(data.publicUrl);
-      setPreviewUrl(null); // clear preview after upload
+      onUploaded?.(publicUrl);
+      setPreviewUrl(null);
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? `Upload failed! ${uploadError.message}` : 'Upload failed!');
+    } finally {
+      setUploading(false);
+      e.target.value = '';
     }
-    setUploading(false);
-    // Reset file input
-    if (e.target) e.target.value = '';
   };
 
   return (
@@ -101,4 +120,3 @@ export function GuildIconUploader({ groupId, currentUrl, onUploaded }: GuildIcon
     </div>
   );
 }
-

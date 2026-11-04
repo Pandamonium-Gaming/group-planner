@@ -40,8 +40,10 @@ ci-logs.txt
 .env.local
 .env.*.local
 .env.local.*
+.env.minio
 .env.rehearsal
 !.env.example
+!.env.minio.example
 
 # vercel
 .vercel
