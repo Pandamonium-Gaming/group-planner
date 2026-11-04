@@ -341,6 +341,7 @@ export function useGroupMembership(groupId: string | null, userId: string | null
           action: 'accept_member',
           group_id: groupId,
           membership_id: membershipId,
+          game_slug: gameSlug,
         }),
       });
 

@@ -57,7 +57,14 @@ test('standalone membership and character transactions use only local PostgreSQL
       const application = await database.group_members.findUniqueOrThrow({ where: { group_id_user_id: { group_id: groupId, user_id: users.outsider } } });
       assert.equal(application.role, 'pending');
       await denied(mutate('member', 'accept_member', { membership_id: application.id }));
-      await mutate('officer', 'accept_member', { membership_id: application.id });
+      const approval = await mutate('officer', 'accept_member', { membership_id: application.id, game_slug: 'wowforever' });
+      assert.ok('welcome' in approval);
+      if ('welcome' in approval) {
+        assert.equal(approval.welcome.groupId, groupId);
+        assert.equal(approval.welcome.membershipId, application.id);
+        assert.equal(approval.welcome.gameSlug, 'wowforever');
+        assert.equal(approval.welcome.discordId, `fixture-${users.outsider}`);
+      }
       assert.equal((await database.group_members.findUniqueOrThrow({ where: { id: application.id } })).role, 'trial');
       assert.equal((await database.admin_discord_notifications.findFirstOrThrow({
         where: { group_id: groupId, subject_id: users.outsider, kind: 'member_joined' },

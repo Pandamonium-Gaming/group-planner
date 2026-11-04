@@ -147,4 +147,19 @@ describe('v2 membership lookup and applications', () => {
     expect(JSON.parse(post?.[1].body)).toEqual({ action: 'apply', group_id: group.id });
     expect(supabase.from).not.toHaveBeenCalled();
   });
+
+  it('includes the active game when approving a member for the matching welcome notification', async () => {
+    own = { role: 'admin', is_creator: true, approved_at: '2026-01-01' };
+    const { result } = renderHook(() => useGroupMembership(group.id, 'user-1', 'wowforever'));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => { await result.current.acceptMember('pending-membership'); });
+    const post = mockFetch.mock.calls.find(([, init]) => init?.method === 'POST');
+    expect(JSON.parse(post?.[1].body)).toEqual({
+      action: 'accept_member',
+      group_id: group.id,
+      membership_id: 'pending-membership',
+      game_slug: 'wowforever',
+    });
+    expect(supabase.from).not.toHaveBeenCalled();
+  });
 });

@@ -9,6 +9,17 @@ import { subscriberFields, subscriberTier, syncStandaloneSubscriberShips } from 
 import { requireShipMutationAccess } from './ship-service';
 export { MemberRequestError, memberId, memberObject } from './member-request';
 
+export interface StandaloneMemberWelcome {
+  groupId: string;
+  membershipId: string;
+  groupName: string;
+  webhookUrl: string | null;
+  welcomeEnabled: boolean;
+  discordId: string | null;
+  discordUsername: string | null;
+  gameSlug: string;
+}
+
 function invalid(message: string): never { throw new MemberRequestError(400, message); }
 function forbidden(): never { throw new MemberRequestError(403, 'Forbidden'); }
 function text(value: unknown, maximum: number, nullable?: false): string;
@@ -318,6 +329,28 @@ export async function mutateStandaloneMember(userId: string, body: unknown) {
       const defaultRole = role(group.default_role);
       if (!['member', 'trial'].includes(defaultRole)) throw new MemberRequestError(409, 'Invalid group default role');
       await tx.group_members.update({ where: { id: target.id }, data: { role: defaultRole, approved_at: new Date(), approved_by: userId } });
+      const acceptedUser = target.user_id
+        ? await tx.public_users.findUnique({
+          where: { id: target.user_id },
+          select: { discord_id: true, discord_username: true },
+        })
+        : null;
+      const gameSlug = game(payload.game_slug ?? 'aoc');
+      return {
+        success: true,
+        welcome: {
+          groupId,
+          membershipId: target.id,
+          groupName: group.name,
+          webhookUrl: group.group_welcome_webhook_url || group.group_webhook_url,
+          welcomeEnabled: gameSlug === 'starcitizen'
+            ? group.sc_welcome_enabled ?? true
+            : group.aoc_welcome_enabled ?? true,
+          discordId: acceptedUser?.discord_id ?? null,
+          discordUsername: acceptedUser?.discord_username ?? null,
+          gameSlug,
+        } satisfies StandaloneMemberWelcome,
+      };
     } else if (action === 'reject_member' || action === 'remove_member') {
       if (action === 'reject_member' && targetRole !== 'pending') throw new MemberRequestError(409, 'Membership is not pending');
       await tx.group_members.delete({ where: { id: target.id } });
