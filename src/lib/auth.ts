@@ -19,6 +19,7 @@ export async function updateClanIconUrl(groupId: string, url: string) {
 import { supabase } from './supabase';
 import { getURL } from './url';
 import { AuthChangeEvent, Session } from '@supabase/supabase-js';
+import { getClientAuthStack } from './authStack';
 
 export type UserRole = 'admin' | 'officer' | 'member' | 'trial' | 'pending' | null;
 
@@ -332,6 +333,27 @@ export async function updateMemberRole(membershipId: string, newRole: 'admin' | 
  * Create a new clan (user becomes admin/creator)
  */
 export async function createGroup(slug: string, name: string, userId: string) {
+  if (getClientAuthStack() === 'v2') {
+    const response = await fetch('/api/groups', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slug, name }),
+    });
+
+    const payload = await response.json().catch(() => ({})) as {
+      group?: { id: string; slug: string; name: string; group_icon_url: string | null };
+      error?: string;
+    };
+    if (!response.ok) {
+      throw new Error(payload.error || `Failed to create group (${response.status})`);
+    }
+    if (!payload.group) {
+      throw new Error('Group creation returned no group');
+    }
+    return payload.group;
+  }
+
   // Create clan
   const { data: clan, error: clanError } = await supabase
     .from('groups')
@@ -363,6 +385,23 @@ export async function createGroup(slug: string, name: string, userId: string) {
  * Check if a clan exists by slug
  */
 export async function getGroupBySlug(slug: string) {
+  if (getClientAuthStack() === 'v2') {
+    const response = await fetch(`/api/groups/by-slug?slug=${encodeURIComponent(slug)}`, {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (response.status === 404) return null;
+
+    const payload = await response.json().catch(() => ({})) as {
+      group?: { id: string; slug: string; name: string; group_icon_url: string | null } | null;
+      error?: string;
+    };
+    if (!response.ok) {
+      throw new Error(payload.error || `Failed to load group (${response.status})`);
+    }
+    return payload.group || null;
+  }
+
   const { data, error } = await supabase
     .from('groups')
     .select('id, slug, name, group_icon_url')
@@ -415,5 +454,4 @@ export async function getUserGroups(userId: string): Promise<Array<{
     })
     .filter((c): c is NonNullable<typeof c> => c !== null);
 }
-
 

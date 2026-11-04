@@ -3,11 +3,14 @@ import { NextRequest } from 'next/server';
 import { GET as getBySlug } from '../by-slug/route';
 import { GET as getPublic } from '../public/route';
 import { GET as getMine } from '../mine/route';
+import { POST as postGroup } from '../route';
 import { auth } from '@/auth';
 import { findStandaloneGroupBySlug, listStandalonePublicGroups, listStandaloneUserGroups, searchStandalonePublicGroups } from '@/server/groups/group-repository';
+import { createStandaloneGroup } from '@/server/groups/group-service';
 import { createClient } from '@supabase/supabase-js';
 
 jest.mock('@/auth', () => ({ auth: jest.fn() }));
+jest.mock('@/server/groups/group-service', () => ({ createStandaloneGroup: jest.fn() }));
 jest.mock('@/server/groups/group-repository', () => ({
   findStandaloneGroupBySlug: jest.fn(), listStandalonePublicGroups: jest.fn(),
   searchStandalonePublicGroups: jest.fn(), listStandaloneUserGroups: jest.fn(),
@@ -24,6 +27,11 @@ beforeEach(() => {
 });
 afterEach(() => { process.env = { ...originalEnvironment }; });
 const request = () => new NextRequest('http://localhost/api/groups/by-slug?slug=example');
+const createRequest = (body: unknown) => new NextRequest('http://localhost/api/groups', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
 
 it('denies group lookup without a signed session', async () => {
   expect((await getBySlug(request())).status).toBe(401);
@@ -98,4 +106,41 @@ it('returns an explicit failure instead of falling back to Supabase or an empty 
     expect(log).toHaveBeenCalled();
     expect(createClient).not.toHaveBeenCalled();
   } finally { log.mockRestore(); }
+});
+
+it('creates a group for the authenticated user without using Supabase', async () => {
+  jest.mocked(auth).mockResolvedValue({ user: { id: 'local-user', discordId: null }, expires: '2099-01-01' });
+  jest.mocked(createStandaloneGroup).mockResolvedValue({
+    id: 'group-1', slug: 'example', name: 'Example', group_icon_url: null,
+  });
+  const response = await postGroup(createRequest({ slug: ' example ', name: ' Example ' }));
+  expect(response.status).toBe(201);
+  expect(await response.json()).toEqual({
+    group: { id: 'group-1', slug: 'example', name: 'Example', group_icon_url: null },
+  });
+  expect(createStandaloneGroup).toHaveBeenCalledWith('local-user', 'example', 'Example');
+  expect(createClient).not.toHaveBeenCalled();
+});
+
+it('requires a signed-in user and valid group fields before creating', async () => {
+  expect((await postGroup(createRequest({ slug: 'example', name: 'Example' }))).status).toBe(401);
+  jest.mocked(auth).mockResolvedValue({ user: { id: 'local-user', discordId: null }, expires: '2099-01-01' });
+  expect((await postGroup(createRequest({ slug: 'x'.repeat(51), name: 'Example' }))).status).toBe(400);
+  expect((await postGroup(createRequest({ slug: 'example', name: '' }))).status).toBe(400);
+  expect(createStandaloneGroup).not.toHaveBeenCalled();
+  expect(createClient).not.toHaveBeenCalled();
+});
+
+it('reports a duplicate slug as a conflict and logs unexpected database failures', async () => {
+  jest.mocked(auth).mockResolvedValue({ user: { id: 'local-user', discordId: null }, expires: '2099-01-01' });
+  jest.mocked(createStandaloneGroup).mockRejectedValueOnce({ code: 'P2002' });
+  expect((await postGroup(createRequest({ slug: 'example', name: 'Example' }))).status).toBe(409);
+
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    jest.mocked(createStandaloneGroup).mockRejectedValueOnce(new Error('Database unavailable'));
+    expect((await postGroup(createRequest({ slug: 'example', name: 'Example' }))).status).toBe(500);
+    expect(log).toHaveBeenCalled();
+  } finally { log.mockRestore(); }
+  expect(createClient).not.toHaveBeenCalled();
 });

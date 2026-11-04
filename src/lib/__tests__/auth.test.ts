@@ -44,6 +44,22 @@ jest.mock('../url', () => ({
 
 import { supabase } from '../supabase';
 
+function installFetchMock(response: unknown) {
+  const originalFetch = global.fetch;
+  const fetchMock = jest.fn().mockResolvedValue(response);
+  Object.defineProperty(global, 'fetch', { configurable: true, value: fetchMock });
+  return {
+    fetchMock,
+    restore() {
+      if (typeof originalFetch === 'function') {
+        Object.defineProperty(global, 'fetch', { configurable: true, value: originalFetch });
+      } else {
+        Reflect.deleteProperty(global, 'fetch');
+      }
+    },
+  };
+}
+
 describe('Authentication & User Management', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -613,6 +629,32 @@ describe('Authentication & User Management', () => {
   });
 
   describe('createGroup', () => {
+    it('creates a group through the authenticated API in v2 mode', async () => {
+      const previousStack = process.env.NEXT_PUBLIC_AUTH_STACK;
+      process.env.NEXT_PUBLIC_AUTH_STACK = 'v2';
+      const { fetchMock, restore } = installFetchMock({
+        ok: true,
+        status: 201,
+        json: async () => ({ group: { id: 'group-123', slug: 'test-group', name: 'Test Group', group_icon_url: null } }),
+      });
+      try {
+        await expect(createGroup('test-group', 'Test Group', 'ignored-user-id')).resolves.toEqual({
+          id: 'group-123',
+          slug: 'test-group',
+          name: 'Test Group',
+          group_icon_url: null,
+        });
+        expect(fetchMock).toHaveBeenCalledWith('/api/groups', expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ slug: 'test-group', name: 'Test Group' }),
+        }));
+        expect(supabase.from).not.toHaveBeenCalled();
+      } finally {
+        restore();
+        if (previousStack === undefined) delete process.env.NEXT_PUBLIC_AUTH_STACK;
+        else process.env.NEXT_PUBLIC_AUTH_STACK = previousStack;
+      }
+    });
     const mockGroup = {
       id: 'group-123',
       slug: 'test-group',
@@ -714,6 +756,34 @@ describe('Authentication & User Management', () => {
   });
 
   describe('getGroupBySlug', () => {
+    it('looks up a group through the authenticated API in v2 mode', async () => {
+      const previousStack = process.env.NEXT_PUBLIC_AUTH_STACK;
+      process.env.NEXT_PUBLIC_AUTH_STACK = 'v2';
+      const expectedGroup = {
+        id: 'group-123',
+        slug: 'test group',
+        name: 'Test Group',
+        group_icon_url: null,
+      };
+      const { fetchMock, restore } = installFetchMock({
+        ok: true,
+        status: 200,
+        json: async () => ({ group: expectedGroup }),
+      });
+      try {
+        await expect(getGroupBySlug('test group')).resolves.toEqual(expectedGroup);
+        expect(fetchMock).toHaveBeenCalledWith('/api/groups/by-slug?slug=test%20group', expect.objectContaining({
+          credentials: 'include',
+          cache: 'no-store',
+        }));
+        expect(supabase.from).not.toHaveBeenCalled();
+      } finally {
+        restore();
+        if (previousStack === undefined) delete process.env.NEXT_PUBLIC_AUTH_STACK;
+        else process.env.NEXT_PUBLIC_AUTH_STACK = previousStack;
+      }
+    });
+
     it('should return group by slug', async () => {
       const mockGroup = {
         id: 'group-123',
