@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { getClientAuthStack } from '@/lib/authStack';
 import { NodeCitizenship, NodeDistribution, NodeType, NodeStage } from '@/lib/types';
 
 // Data for creating/updating citizenship
@@ -30,6 +31,25 @@ export function useNodeCitizenships(groupId: string | null): UseNodeCitizenships
   const [distribution, setDistribution] = useState<NodeDistribution[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const canUseV2Api = getClientAuthStack() === 'v2';
+
+  const callApi = useCallback(async (body: Record<string, unknown>) => {
+    const response = await fetch('/api/group/citizenships', {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    let payload: unknown;
+    try { payload = await response.json(); } catch { throw new Error('Invalid JSON response from citizenship API'); }
+    if (!response.ok) {
+      const message = payload && typeof payload === 'object' && 'error' in payload
+        && typeof payload.error === 'string' ? payload.error : `Citizenship request failed (${response.status})`;
+      throw new Error(message);
+    }
+    return payload;
+  }, []);
 
   // Fetch all citizenships for clan members
   const fetchData = useCallback(async () => {
@@ -42,32 +62,51 @@ export function useNodeCitizenships(groupId: string | null): UseNodeCitizenships
     setError(null);
 
     try {
-      // Fetch citizenships for all characters in this clan
-      const { data: citizenshipData, error: citizenshipError } = await supabase
-        .from('node_citizenships')
-        .select(`
-          *,
-          members!inner (
-            clan_id
-          )
-        `)
-        .eq('members.clan_id', groupId);
+      let cleanCitizenships: NodeCitizenship[];
+      if (canUseV2Api) {
+        const response = await fetch(`/api/group/citizenships?group_id=${encodeURIComponent(groupId)}`, {
+          credentials: 'include', cache: 'no-store',
+        });
+        let payload: unknown;
+        try { payload = await response.json(); } catch { throw new Error('Invalid JSON response from citizenship API'); }
+        if (!response.ok) {
+          const message = payload && typeof payload === 'object' && 'error' in payload
+            && typeof payload.error === 'string' ? payload.error : `Failed to load citizenships (${response.status})`;
+          throw new Error(message);
+        }
+        if (!payload || typeof payload !== 'object' || !('citizenships' in payload)
+          || !Array.isArray(payload.citizenships)) {
+          throw new Error('Invalid citizenship response');
+        }
+        cleanCitizenships = payload.citizenships as NodeCitizenship[];
+      } else {
+        // Fetch citizenships for all characters in this clan
+        const { data: citizenshipData, error: citizenshipError } = await supabase
+          .from('node_citizenships')
+          .select(`
+            *,
+            members!inner (
+              clan_id
+            )
+          `)
+          .eq('members.clan_id', groupId);
 
-      if (citizenshipError) throw citizenshipError;
+        if (citizenshipError) throw citizenshipError;
 
-      // Map to clean format
-      const cleanCitizenships: NodeCitizenship[] = (citizenshipData || []).map((c) => ({
-        id: c.id,
-        character_id: c.character_id,
-        node_name: c.node_name,
-        node_type: c.node_type as NodeType,
-        node_stage: c.node_stage as NodeStage,
-        region: c.region || undefined,
-        is_mayor: c.is_mayor || false,
-        is_council_member: c.is_council_member || false,
-        became_citizen_at: c.became_citizen_at,
-        updated_at: c.updated_at,
-      }));
+        // Map to clean format
+        cleanCitizenships = (citizenshipData || []).map((c) => ({
+          id: c.id,
+          character_id: c.character_id,
+          node_name: c.node_name,
+          node_type: c.node_type as NodeType,
+          node_stage: c.node_stage as NodeStage,
+          region: c.region || undefined,
+          is_mayor: c.is_mayor || false,
+          is_council_member: c.is_council_member || false,
+          became_citizen_at: c.became_citizen_at,
+          updated_at: c.updated_at,
+        }));
+      }
 
       setCitizenships(cleanCitizenships);
 
@@ -98,7 +137,7 @@ export function useNodeCitizenships(groupId: string | null): UseNodeCitizenships
     } finally {
       setLoading(false);
     }
-  }, [groupId]);
+  }, [canUseV2Api, groupId]);
 
   // Initial fetch
   useEffect(() => {
@@ -112,6 +151,17 @@ export function useNodeCitizenships(groupId: string | null): UseNodeCitizenships
   // Set or update citizenship for a character
   const setCitizenship = async (characterId: string, data: CitizenshipData) => {
     try {
+      if (canUseV2Api) {
+        if (!groupId) throw new Error('No clan selected');
+        await callApi({
+          action: 'set_citizenship',
+          group_id: groupId,
+          character_id: characterId,
+          citizenship: data,
+        });
+        await fetchData();
+        return;
+      }
       const { error: upsertError } = await supabase
         .from('node_citizenships')
         .upsert(
@@ -141,6 +191,12 @@ export function useNodeCitizenships(groupId: string | null): UseNodeCitizenships
   // Remove citizenship from a character
   const removeCitizenship = async (characterId: string) => {
     try {
+      if (canUseV2Api) {
+        if (!groupId) throw new Error('No clan selected');
+        await callApi({ action: 'remove_citizenship', group_id: groupId, character_id: characterId });
+        await fetchData();
+        return;
+      }
       const { error: deleteError } = await supabase
         .from('node_citizenships')
         .delete()
@@ -166,4 +222,3 @@ export function useNodeCitizenships(groupId: string | null): UseNodeCitizenships
     refresh: fetchData,
   };
 }
-

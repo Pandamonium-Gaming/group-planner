@@ -666,6 +666,10 @@ PostgreSQL APIs. Group members can view caravans, while creators and
 Officers/Admins can manage events and waypoints. Escort signups are restricted
 to the signed-in user's characters in the same group.
 
+Node citizenship distribution reads and owner/officer updates also use signed
+PostgreSQL APIs. Citizenship changes are scoped to a character in the selected
+group, with node type and stage validated on the server.
+
 The build library now uses standalone PostgreSQL for reads, create/update/delete,
 copying, likes and threaded comments. Public builds are readable anonymously;
 private builds belong to their creator; group-only builds require Member,
