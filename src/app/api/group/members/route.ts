@@ -285,6 +285,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
+  if (view !== 'characters' && view !== 'memberships') {
+    return NextResponse.json({ error: 'Invalid member view' }, { status: 400 });
+  }
+
   if (view === 'memberships') {
     if (includePending && membership.role !== 'admin' && membership.role !== 'officer') {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });

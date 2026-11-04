@@ -198,6 +198,16 @@ describe('POST /api/group/members', () => {
     expect(await response.json()).toMatchObject({ membership: { role: 'pending', is_creator: false, approved_at: null } });
   });
 
+  it('rejects unsupported member views instead of returning the character list', async () => {
+    mockState.selectMembershipQueue = [{ role: 'member', user_id: 'actor-user-id' }];
+    const response = await GET({
+      url: 'http://localhost/api/group/members?group_id=group-1&view=unknown',
+    } as NextRequest);
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Invalid member view' });
+  });
+
   it('applies under transitional v2 with the signed identity and group default, not request-supplied identity/role', async () => {
     const response = await POST(makeRequest({ action: 'apply', group_id: 'group-1', user_id: 'spoofed-user', role: 'admin' }) as NextRequest);
     expect(response.status).toBe(200);
