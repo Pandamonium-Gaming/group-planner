@@ -36,11 +36,21 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
   }
 
-  const { data, error } = await supabaseAdmin
+  let groupsQuery = supabaseAdmin
     .from('groups')
-    .select('id, slug, name, group_icon_url, public_description, recruitment_open')
-    .eq('is_public', true)
-    .order('name');
+    .select(query
+      ? 'id, name, slug'
+      : 'id, slug, name, group_icon_url, public_description, recruitment_open')
+    .eq('is_public', true);
+
+  if (query) {
+    const literalQuery = query.replace(/[\\%_]/g, '\\$&');
+    groupsQuery = groupsQuery.ilike('name', `%${literalQuery}%`).order('name').limit(10);
+  } else {
+    groupsQuery = groupsQuery.order('name');
+  }
+
+  const { data, error } = await groupsQuery;
 
   if (error) {
     return NextResponse.json({ error: 'Failed to load public groups', details: error.message }, { status: 500 });

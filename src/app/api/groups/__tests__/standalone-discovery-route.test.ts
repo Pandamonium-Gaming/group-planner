@@ -96,6 +96,39 @@ it('searches public groups using the bounded PostgreSQL search path', async () =
   expect(createClient).not.toHaveBeenCalled();
 });
 
+it('searches public groups on the Supabase path with the same projection and limit', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  const query = {
+    eq: jest.fn(),
+    ilike: jest.fn(),
+    order: jest.fn(),
+    limit: jest.fn().mockResolvedValue({
+      data: [{ id: 'group-1', name: 'Example Guild', slug: 'example' }],
+      error: null,
+    }),
+  };
+  query.eq.mockReturnValue(query);
+  query.ilike.mockReturnValue(query);
+  query.order.mockReturnValue(query);
+  const select = jest.fn(() => query);
+  const from = jest.fn(() => ({ select }));
+  jest.mocked(createClient).mockReturnValue({ from } as never);
+
+  const response = await getPublic(new NextRequest('http://localhost/api/groups/public?q=Example'));
+
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    groups: [{ id: 'group-1', name: 'Example Guild', slug: 'example' }],
+  });
+  expect(select).toHaveBeenCalledWith('id, name, slug');
+  expect(query.eq).toHaveBeenCalledWith('is_public', true);
+  expect(query.ilike).toHaveBeenCalledWith('name', '%Example%');
+  expect(query.order).toHaveBeenCalledWith('name');
+  expect(query.limit).toHaveBeenCalledWith(10);
+});
+
 it.each(['x', 'x'.repeat(81)])('rejects invalid public group search lengths', async query => {
   const response = await getPublic(new NextRequest(`http://localhost/api/groups/public?q=${encodeURIComponent(query)}`));
   expect(response.status).toBe(400);
