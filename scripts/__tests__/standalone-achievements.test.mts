@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { getPrisma } from '../../src/server/data/prisma.ts';
-import { readStandaloneAchievements, syncStandaloneAchievements, updateStandaloneAchievementProgress } from '../../src/server/groups/achievement-service.ts';
+import { readStandaloneAchievements, syncStandaloneAchievementGroup, syncStandaloneAchievements, updateStandaloneAchievementProgress } from '../../src/server/groups/achievement-service.ts';
 import { MemberRequestError } from '../../src/server/groups/member-request.ts';
 
 const connectionString = process.env.GP_STANDALONE_TEST_DATABASE_URL;
@@ -84,6 +84,7 @@ test('standalone achievements enforce group roles and calculate/update progress 
       });
       assert.equal(saved.current_value, 4);
       assert.equal(saved.first_contributor_id, null);
+      assert.equal(await syncStandaloneAchievementGroup(groupId), 4);
       await syncStandaloneAchievements(adminId, groupId);
       assert.equal(await database.group_achievements.count({ where: { group_id: groupId } }), 4);
     });

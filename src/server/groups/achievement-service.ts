@@ -124,28 +124,51 @@ async function calculateProgress(tx: Prisma.TransactionClient, groupId: string, 
   return progress;
 }
 
+async function saveCalculatedProgress(tx: Prisma.TransactionClient, groupId: string) {
+  const definitions = await tx.achievement_definitions.findMany({
+    select: { id: true, requirement_type: true, requirement_value: true },
+    orderBy: [{ sort_order: 'asc' }, { id: 'asc' }],
+  });
+  const progress = await calculateProgress(tx, groupId, definitions);
+  const now = new Date();
+  for (const achievement of progress) {
+    await tx.group_achievements.upsert({
+      where: { group_id_achievement_id: { group_id: groupId, achievement_id: achievement.achievement_id } },
+      create: { group_id: groupId, achievement_id: achievement.achievement_id, current_value: achievement.current_value,
+        is_unlocked: achievement.is_unlocked, unlocked_at: achievement.is_unlocked ? now : null, updated_at: now },
+      update: { current_value: achievement.current_value, is_unlocked: achievement.is_unlocked,
+        unlocked_at: achievement.is_unlocked ? now : null, updated_at: now },
+    });
+  }
+  return progress;
+}
+
 export async function syncStandaloneAchievements(userId: string, rawGroupId: string) {
   const groupId = memberId(rawGroupId);
   return getPrisma().$transaction(async tx => {
     await groupLock(tx, groupId, userId);
     await requireRole(tx, groupId, userId, ['admin', 'officer']);
-    const definitions = await tx.achievement_definitions.findMany({
-      select: { id: true, requirement_type: true, requirement_value: true },
-      orderBy: [{ sort_order: 'asc' }, { id: 'asc' }],
-    });
-    const progress = await calculateProgress(tx, groupId, definitions);
-    const now = new Date();
-    for (const achievement of progress) {
-      await tx.group_achievements.upsert({
-        where: { group_id_achievement_id: { group_id: groupId, achievement_id: achievement.achievement_id } },
-        create: { group_id: groupId, achievement_id: achievement.achievement_id, current_value: achievement.current_value,
-          is_unlocked: achievement.is_unlocked, unlocked_at: achievement.is_unlocked ? now : null, updated_at: now },
-        update: { current_value: achievement.current_value, is_unlocked: achievement.is_unlocked,
-          unlocked_at: achievement.is_unlocked ? now : null, updated_at: now },
-      });
-    }
+    const progress = await saveCalculatedProgress(tx, groupId);
     return { success: true, updated: progress.length, achievements: progress };
   }, { timeout: 15000 });
+}
+
+export async function syncStandaloneAchievementGroup(rawGroupId: string) {
+  const groupId = memberId(rawGroupId);
+  return getPrisma().$transaction(async tx => {
+    await groupLock(tx, groupId, null);
+    return (await saveCalculatedProgress(tx, groupId)).length;
+  }, { timeout: 15000 });
+}
+
+export async function runStandaloneAchievementMaintenance() {
+  const db = getPrisma();
+  const groups = await db.groups.findMany({ select: { id: true }, orderBy: { id: 'asc' } });
+  let achievementsUpdated = 0;
+  for (const group of groups) {
+    achievementsUpdated += await syncStandaloneAchievementGroup(group.id);
+  }
+  return { success: true, clans: groups.length, achievementsUpdated };
 }
 
 export async function updateStandaloneAchievementProgress(userId: string, rawGroupId: string, rawAchievementId: string, value: unknown) {

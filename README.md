@@ -430,6 +430,12 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:3000/api/sync/subscriber-s
 * `/api/sync/achievements` returns summary counts like `clans` and `achievementsUpdated`.
 * `/api/sync/subscriber-ships` returns separate summaries for `subscribers` and `loaners`.
 
+When `APP_DATA_BACKEND=postgres`, `/api/sync/achievements` uses standalone
+PostgreSQL only when `STANDALONE_ACHIEVEMENT_SYNC_ENABLED=true` and `CRON_SECRET`
+are configured. Requests must include `Authorization: Bearer <CRON_SECRET>`;
+otherwise the endpoint remains disabled or returns unauthorized. The standalone
+job processes each group's achievement updates transactionally.
+
 ## Development
 
 ### Standalone PostgreSQL rehearsal (work in progress)
