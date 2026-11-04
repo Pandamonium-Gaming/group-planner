@@ -5,7 +5,15 @@ import Link from 'next/link';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useToast } from '@/contexts/ToastContext';
 import { supabase } from '@/lib/supabase';
-import { EventWithRsvps, Event, EventRsvp, GuestEventRsvp, withEventRoster } from '@/lib/events';
+import {
+  EventWithRsvps,
+  Event,
+  EventRsvp,
+  GuestEventRsvp,
+  withEventRoster,
+  PUBLIC_EVENT_RSVP_SELECT,
+  PUBLIC_GUEST_EVENT_RSVP_SELECT,
+} from '@/lib/events';
 import { EventCard } from '@/components/views/EventCard';
 import { Calendar, ChevronLeft, Users } from 'lucide-react';
 import { getClientAuthStack } from '@/lib/authStack';
@@ -38,12 +46,8 @@ export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicCl
         .select(
           `
           *,
-          event_rsvps(
-            *,
-            character:members(id, name),
-            user:users(id, display_name)
-          ),
-          guest_event_rsvps(*)
+          event_rsvps(${PUBLIC_EVENT_RSVP_SELECT}),
+          guest_event_rsvps(${PUBLIC_GUEST_EVENT_RSVP_SELECT})
         `
         )
         .eq('group_id', groupId)

@@ -370,7 +370,7 @@ Priority extraction buckets for PR-06:
 | PR-06A Runtime decoupling | In progress | `@api-owner` | `@auth-owner`, `@qa-owner` | Priority hooks and settings/event/member surfaces |
 | PR-06B Containerized Postgres rehearsal | In progress | `@data-owner` | `@api-owner`, `@qa-owner` | PostgreSQL 17 rehearsal restored and verified; full app runtime not yet decoupled |
 | PR-06C Data migration + naming compatibility | In progress | `@data-owner` | `@api-owner`, `@qa-owner` | 58 development tables copied via file with exact content parity; Prisma baseline replays into a fresh database |
-| PR-06D App cutover to canonical contracts | In progress | `@api-owner` | `@auth-owner`, `@data-owner`, `@qa-owner` | Read-first parity now aligns group lookup, recruitment application, and permission override projections; writes and default routing remain staged |
+| PR-06D App cutover to canonical contracts | In progress | `@api-owner` | `@auth-owner`, `@data-owner`, `@qa-owner` | Read parity aligns group lookup, recruitment applications and permission overrides; public-event projections now exclude private notes/emails on both backends |
 
 ### PR-06A First Work Slice (Wave 1 - Locked)
 

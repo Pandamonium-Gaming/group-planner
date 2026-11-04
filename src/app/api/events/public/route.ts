@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getDataBackend } from '@/server/data/backend';
 import { standaloneEventRequest } from '@/server/groups/event-route';
+import { PUBLIC_EVENT_RSVP_SELECT, PUBLIC_GUEST_EVENT_RSVP_SELECT } from '@/lib/events';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -25,12 +26,8 @@ export async function GET(request: NextRequest) {
     .from('events')
     .select(`
       *,
-      event_rsvps(
-        *,
-        character:members(id, name),
-        user:users(id, display_name)
-      ),
-      guest_event_rsvps(*),
+      event_rsvps(${PUBLIC_EVENT_RSVP_SELECT}),
+      guest_event_rsvps(${PUBLIC_GUEST_EVENT_RSVP_SELECT}),
       clan:group_id(id, name, slug)
     `)
     .eq('is_public', true)

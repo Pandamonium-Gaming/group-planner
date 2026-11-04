@@ -125,6 +125,15 @@ export const EVENT_ROLES: Record<EventRole, {
   melee_dps: { name: 'Melee DPS', icon: '⚔️', color: '#f97316' },
 };
 
+export const PUBLIC_EVENT_RSVP_SELECT = `
+  id, event_id, user_id, character_id, status, responded_at, waitlisted_at, role,
+  character:members(id, name, primary_archetype, secondary_archetype, ror_class, wow_class, wow_main_spec),
+  user:users(id, display_name)
+`;
+
+export const PUBLIC_GUEST_EVENT_RSVP_SELECT =
+  'id, event_id, allied_group_id, guest_name, class_id, role, status, created_at, updated_at, waitlisted_at';
+
 // Database types
 export interface Event {
   id: string;
