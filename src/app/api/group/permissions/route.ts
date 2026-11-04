@@ -128,14 +128,19 @@ export async function GET(request: NextRequest) {
     }
 
     // Check if user is a member of the group (any role)
-    const { data: membership } = await supabaseAdmin
+    const { data: membership, error: membershipError } = await supabaseAdmin
       .from('group_members')
       .select('role')
       .eq('group_id', groupId)
       .eq('user_id', userId)
-      .single();
+      .maybeSingle();
 
-    if (!membership) {
+    if (membershipError) {
+      console.error('Error verifying group membership for permission overrides:', membershipError);
+      return NextResponse.json({ error: 'Failed to verify group membership', details: membershipError.message }, { status: 500 });
+    }
+
+    if (!membership || membership.role === 'pending') {
       return NextResponse.json({ error: 'Forbidden - user is not a member of this group' }, { status: 403 });
     }
 

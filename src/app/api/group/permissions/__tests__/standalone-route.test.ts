@@ -59,7 +59,7 @@ it('uses the standalone permission projection for legacy Supabase reads', async 
 
   const membershipQuery: Record<string, jest.Mock> = {};
   membershipQuery.eq = jest.fn(() => membershipQuery as never);
-  membershipQuery.single = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null });
+  membershipQuery.maybeSingle = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null });
   const overrideQuery: Record<string, jest.Mock> = {};
   overrideQuery.eq = jest.fn(() => overrideQuery as never);
   overrideQuery.order = jest.fn().mockResolvedValue({ data: [], error: null });
@@ -78,7 +78,32 @@ it('uses the standalone permission projection for legacy Supabase reads', async 
   expect(response.status).toBe(200);
   expect(overrideSelect).toHaveBeenCalledWith(permissionOverrideColumns);
   expect(permissionOverrideColumns).not.toContain('*');
+  expect(permissionOverrideColumns).toContain('guild_bank_manage');
   expect(permissionOverrideColumns.split(', ').sort()).toEqual(Object.keys(permissionOverrideSelect).sort());
+});
+
+it('denies pending legacy memberships and surfaces membership lookup errors', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  auth.mockResolvedValue({ user: { id } });
+
+  const membershipQuery = {
+    eq: jest.fn(),
+    maybeSingle: jest.fn().mockResolvedValue({ data: { role: 'pending' }, error: null }),
+  };
+  membershipQuery.eq.mockReturnValue(membershipQuery);
+  const from = jest.fn(() => ({ select: jest.fn(() => membershipQuery) }));
+  jest.mocked(createClient).mockReturnValue({ from } as never);
+
+  const pendingResponse = await GET(request({}));
+  expect(pendingResponse.status).toBe(403);
+  expect(from).toHaveBeenCalledTimes(1);
+
+  membershipQuery.maybeSingle.mockResolvedValueOnce({ data: null, error: { message: 'database unavailable' } });
+  const failedResponse = await GET(request({}));
+  expect(failedResponse.status).toBe(500);
+  expect(await failedResponse.json()).toMatchObject({ error: 'Failed to verify group membership' });
 });
 it('requires signed admin membership for writes, forbids immutable/unknown roles and malformed values', async () => {
   auth.mockResolvedValue(null);
