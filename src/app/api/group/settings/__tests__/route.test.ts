@@ -1,4 +1,5 @@
-import { POST } from '../route';
+import { GET, POST } from '../route';
+import { recruitmentApplicationColumns, recruitmentApplicationSelect } from '@/server/groups/settings-contract';
 
 jest.mock('@/server/groups/settings-route', () => ({ standaloneSettingsRequest: jest.fn() }));
 
@@ -115,6 +116,52 @@ describe('POST /api/group/settings', () => {
     });
 
     createClient.mockImplementation(() => createMockAdminClient());
+  });
+
+  it('loads only the recruitment application fields shared with the standalone contract', async () => {
+    const membershipQuery: Record<string, jest.Mock> = {};
+    for (const method of ['eq', 'in', 'neq', 'limit']) {
+      membershipQuery[method] = jest.fn(() => membershipQuery as never);
+    }
+    membershipQuery.maybeSingle = jest.fn().mockResolvedValue({ data: { role: 'admin' }, error: null });
+
+    const applicationQuery: Record<string, jest.Mock> = {};
+    applicationQuery.eq = jest.fn(() => applicationQuery as never);
+    applicationQuery.order = jest.fn().mockResolvedValue({
+      data: [{ id: 'application-1', group_id: 'group-1', discord_username: 'player', status: 'pending' }],
+      error: null,
+    });
+    const applicationSelect = jest.fn(() => applicationQuery);
+
+    const from = jest.fn((table: string) => {
+      if (table === 'users') {
+        return { select: jest.fn(() => ({ eq: jest.fn().mockResolvedValue({ data: [], error: null }) })) };
+      }
+      if (table === 'group_members') {
+        return { select: jest.fn(() => membershipQuery) };
+      }
+      if (table === 'groups') {
+        return { select: jest.fn(() => ({ eq: jest.fn(() => ({
+          maybeSingle: jest.fn().mockResolvedValue({ data: { is_public: true }, error: null }),
+        })) })) };
+      }
+      if (table === 'recruitment_applications') {
+        return { select: applicationSelect };
+      }
+      throw new Error(`Unexpected table in test mock: ${table}`);
+    });
+    createClient.mockReturnValue({ from } as never);
+
+    const response = await GET({
+      url: 'http://localhost/api/group/settings?group_id=group-1&view=recruitment_overview',
+      headers: { get: () => null },
+    } as never);
+
+    expect(response.status).toBe(200);
+    expect(from.mock.calls.map(([table]) => table)).toContain('recruitment_applications');
+    expect(applicationSelect).toHaveBeenCalledWith(recruitmentApplicationColumns);
+    expect(recruitmentApplicationColumns).not.toContain('*');
+    expect(recruitmentApplicationColumns.split(', ').sort()).toEqual(Object.keys(recruitmentApplicationSelect).sort());
   });
 
   it('accepts rank settings fields and filters out unknown fields', async () => {

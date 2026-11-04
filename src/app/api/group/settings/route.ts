@@ -4,6 +4,7 @@ import { auth } from '@/auth';
 import { roleHasPermission, type GroupRole } from '@/lib/permissions';
 import { getDataBackend } from '@/server/data/backend';
 import { standaloneSettingsRequest } from '@/server/groups/settings-route';
+import { recruitmentApplicationColumns } from '@/server/groups/settings-contract';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -244,7 +245,7 @@ export async function GET(request: NextRequest) {
       if (canManageRecruitment) {
         const { data: appsData, error: appsError } = await supabaseAdmin
           .from('recruitment_applications')
-          .select('*')
+          .select(recruitmentApplicationColumns)
           .eq('group_id', groupId)
           .order('created_at', { ascending: false });
 

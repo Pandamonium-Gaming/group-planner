@@ -123,6 +123,11 @@ test('standalone settings enforce field permissions, signed reviews and atomic v
       assert.ok(overview.applications);
       assert.equal(overview.applications.length, 1);
       assert.equal(overview.applications[0].status, 'rejected');
+      assert.deepEqual(Object.keys(overview.applications[0]).sort(), [
+        'availability', 'character_name', 'created_at', 'discord_username', 'experience',
+        'game_slug', 'group_id', 'id', 'message', 'primary_class', 'review_notes',
+        'reviewed_at', 'reviewed_by', 'status', 'user_id',
+      ]);
       assert.equal((await database.recruitment_applications.findUniqueOrThrow({ where: { id: foreign.id } })).status, 'pending');
     });
 

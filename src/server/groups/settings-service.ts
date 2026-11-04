@@ -3,6 +3,7 @@ import { getPrisma } from '@/server/data/prisma';
 import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 import { isDiscordWebhookUrl } from '@/lib/discordConfig';
 import { groupLock, MemberRequestError, memberId, memberObject } from './member-request';
+import { recruitmentApplicationSelect } from './settings-contract';
 
 const prefixes = ['aoc', 'sc', 'ror', 'wowforever'] as const;
 const recruitment = ['recruitment_open', 'recruitment_message', 'public_description'] as const;
@@ -80,6 +81,7 @@ export async function readStandaloneSettings(userId: string, groupId: string, vi
       const canManage = permissions.includes('recruitment_manage');
       const applications = canManage ? await tx.recruitment_applications.findMany({
         where: { group_id: groupId }, orderBy: [{ created_at: 'desc' }, { id: 'asc' }],
+        select: recruitmentApplicationSelect,
       }) : [];
       return { settings, applications, can_manage_recruitment: canManage };
     }
