@@ -684,6 +684,8 @@ projection, configured games and summary counts without exposing private group
 settings or credentials. Application submissions are size- and field-bounded
 and recheck public/recruitment state and enabled games under a transaction lock;
 v1 retains the existing Supabase implementation.
+Group-specific public-events pages also resolve their group through PostgreSQL
+in standalone mode; the legacy Supabase lookup remains for v1.
 
 Party lists and party/roster mutations also use signed PostgreSQL APIs in
 standalone mode. Effective party permissions are checked server-side; roster
