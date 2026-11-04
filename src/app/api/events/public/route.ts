@@ -33,7 +33,9 @@ export async function GET(request: NextRequest) {
     .eq('is_public', true);
   const groupId = request.nextUrl.searchParams.get('group_id');
   if (groupId) eventsQuery = eventsQuery.eq('group_id', groupId);
-  const { data, error } = await eventsQuery.order('starts_at', { ascending: true });
+  const { data, error } = await eventsQuery
+    .order('starts_at', { ascending: true })
+    .order('id', { ascending: true });
 
   if (error) {
     return NextResponse.json({ error: 'Failed to load public events', details: error.message }, { status: 500 });

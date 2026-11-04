@@ -66,9 +66,11 @@ it('omits guest email from legacy member event rosters', async () => {
   membershipQuery.maybeSingle = jest.fn().mockResolvedValue({ data: { role: 'member' }, error: null });
   const eventQuery: Record<string, jest.Mock> = {};
   for (const method of ['eq', 'gte']) eventQuery[method] = jest.fn(() => eventQuery as never);
-  eventQuery.order = jest.fn().mockResolvedValue({ data: [], error: null });
+  eventQuery.order = jest.fn(() => eventQuery as never);
+  eventQuery.order.mockReturnValueOnce(eventQuery as never).mockResolvedValueOnce({ data: [], error: null });
   const announcementsQuery: Record<string, jest.Mock> = {};
   for (const method of ['eq', 'order']) announcementsQuery[method] = jest.fn(() => announcementsQuery as never);
+  announcementsQuery.order.mockReturnValue(announcementsQuery as never);
   announcementsQuery.limit = jest.fn().mockResolvedValue({ data: [], error: null });
   const eventSelect = jest.fn((_selection: string) => eventQuery);
   const from = jest.fn((table: string) => {
@@ -86,6 +88,15 @@ it('omits guest email from legacy member event rosters', async () => {
   const selection = eventSelect.mock.calls[0][0] as string;
   expect(selection).toContain(`guest_event_rsvps (${EVENT_GUEST_RSVP_SELECT})`);
   expect(selection).not.toMatch(/\bguest_email\b/);
+  expect(eventQuery.order.mock.calls).toEqual([
+    ['starts_at', { ascending: true }],
+    ['id', { ascending: true }],
+  ]);
+  expect(announcementsQuery.order.mock.calls).toEqual([
+    ['is_pinned', { ascending: false }],
+    ['created_at', { ascending: false }],
+    ['id', { ascending: true }],
+  ]);
 });
 it('requires effective event-read permission and surfaces permission lookup failures', async () => {
   process.env.APP_DATA_BACKEND = 'supabase';

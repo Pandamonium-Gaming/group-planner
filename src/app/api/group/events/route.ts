@@ -92,7 +92,8 @@ export async function GET(request: NextRequest) {
     .eq('group_id', groupId)
     .eq('game_slug', gameSlug)
     .gte('starts_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
-    .order('starts_at', { ascending: true });
+    .order('starts_at', { ascending: true })
+    .order('id', { ascending: true });
 
   const announcementsQuery = supabaseAdmin
     .from('announcements')
@@ -100,6 +101,7 @@ export async function GET(request: NextRequest) {
     .eq('group_id', groupId)
     .order('is_pinned', { ascending: false })
     .order('created_at', { ascending: false })
+    .order('id', { ascending: true })
     .limit(20);
 
   const [{ data: events, error: eventsError }, { data: announcements, error: announcementsError }] = await Promise.all([

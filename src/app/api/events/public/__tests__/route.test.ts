@@ -23,10 +23,8 @@ afterEach(() => {
 });
 
 it('omits private RSVP notes and guest emails from public event results', async () => {
-  const query = {
-    eq: jest.fn(),
-    order: jest.fn().mockResolvedValue({ data: [], error: null }),
-  };
+  const query: { eq: jest.Mock; order: jest.Mock } = { eq: jest.fn(), order: jest.fn() };
+  query.order.mockReturnValueOnce(query).mockResolvedValueOnce({ data: [], error: null });
   query.eq.mockImplementation(() => query);
   const select = jest.fn().mockReturnValue(query);
   const from = jest.fn().mockReturnValue({ select });
@@ -39,13 +37,15 @@ it('omits private RSVP notes and guest emails from public event results', async 
   expect(selection).toContain(PUBLIC_EVENT_RSVP_SELECT.trim());
   expect(selection).toContain(EVENT_GUEST_RSVP_SELECT);
   expect(selection).not.toMatch(/\bnote\b|\bguest_email\b/);
+  expect(query.order.mock.calls).toEqual([
+    ['starts_at', { ascending: true }],
+    ['id', { ascending: true }],
+  ]);
 });
 
 it('filters public events by group when group_id is provided', async () => {
-  const query = {
-    eq: jest.fn(),
-    order: jest.fn().mockResolvedValue({ data: [], error: null }),
-  };
+  const query: { eq: jest.Mock; order: jest.Mock } = { eq: jest.fn(), order: jest.fn() };
+  query.order.mockReturnValueOnce(query).mockResolvedValueOnce({ data: [], error: null });
   query.eq.mockImplementation(() => query);
   jest.mocked(createClient).mockReturnValue({
     from: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue(query) }),
