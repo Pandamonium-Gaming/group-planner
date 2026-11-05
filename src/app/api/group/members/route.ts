@@ -308,7 +308,8 @@ export async function GET(request: NextRequest) {
         users!group_members_user_id_fkey(display_name, discord_username, discord_avatar)
       `)
       .eq('group_id', groupId)
-      .order('role');
+      .order('role')
+      .order('id');
 
     if (membershipsError) {
       return NextResponse.json({ error: 'Failed to load memberships', details: membershipsError.message }, { status: 500 });
@@ -335,7 +336,8 @@ export async function GET(request: NextRequest) {
     .eq('group_id', groupId)
     .eq('game_slug', gameSlug)
     .order('is_main', { ascending: false })
-    .order('name');
+    .order('name')
+    .order('id');
 
   if (charactersError) {
     return NextResponse.json({ error: 'Failed to load members', details: charactersError.message }, { status: 500 });

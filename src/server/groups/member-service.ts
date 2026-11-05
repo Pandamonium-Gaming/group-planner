@@ -116,7 +116,7 @@ export async function readStandaloneMembers(userId: string, query: {
           id: true, user_id: true, role: true, guild_rank: true, is_creator: true, applied_at: true, approved_at: true,
           users_group_members_user_idTousers: { select: { display_name: true, discord_username: true, discord_avatar: true } },
         },
-        orderBy: { role: 'asc' },
+        orderBy: [{ role: 'asc' }, { id: 'asc' }],
       });
       return { members: rows.map(({ users_group_members_user_idTousers, ...row }) => ({ ...row, users: users_group_members_user_idTousers })) };
     }
@@ -124,7 +124,7 @@ export async function readStandaloneMembers(userId: string, query: {
     const rows = await tx.members.findMany({
       where: { group_id: groupId, game_slug: game(query.gameSlug || 'aoc') },
       include: { member_professions: true, users: { select: { display_name: true, discord_username: true } } },
-      orderBy: [{ is_main: 'desc' }, { name: 'asc' }],
+      orderBy: [{ is_main: 'desc' }, { name: 'asc' }, { id: 'asc' }],
     });
     return { members: rows.map(({ users, ...row }) => ({ ...row, owner: users })) };
   });

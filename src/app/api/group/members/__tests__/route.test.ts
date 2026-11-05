@@ -64,6 +64,8 @@ const mockState: MockState = {
   inserts: [],
   insertResult: { data: null, error: null },
 };
+const membershipOrderCalls: Array<[string, { ascending?: boolean }?]> = [];
+const characterOrderCalls: Array<[string, { ascending?: boolean }?]> = [];
 
 function createGroupMembersSelectQuery() {
   const query: any = {};
@@ -71,6 +73,10 @@ function createGroupMembersSelectQuery() {
   query.in = jest.fn(() => query);
   query.neq = jest.fn(() => query);
   query.limit = jest.fn(() => query);
+  query.order = jest.fn((column: string, options?: { ascending?: boolean }) => {
+    membershipOrderCalls.push([column, options]);
+    return query;
+  });
   query.maybeSingle = jest.fn().mockImplementation(async () => {
     const next = mockState.selectMembershipQueue.shift();
     return {
@@ -78,12 +84,18 @@ function createGroupMembersSelectQuery() {
       error: null,
     };
   });
+  query.then = (resolve: (value: { data: GroupMemberRow[]; error: null }) => unknown) =>
+    resolve({ data: [], error: null });
   return query;
 }
 
 function createMembersSelectQuery() {
   const query: any = {};
   query.eq = jest.fn(() => query);
+  query.order = jest.fn((column: string, options?: { ascending?: boolean }) => {
+    characterOrderCalls.push([column, options]);
+    return query;
+  });
   query.maybeSingle = jest.fn().mockImplementation(async () => {
     const next = mockState.selectCharacterQueue.shift();
     return {
@@ -91,6 +103,8 @@ function createMembersSelectQuery() {
       error: null,
     };
   });
+  query.then = (resolve: (value: { data: CharacterRow[]; error: null }) => unknown) =>
+    resolve({ data: [], error: null });
   return query;
 }
 
@@ -181,6 +195,8 @@ describe('POST /api/group/members', () => {
     mockState.updates = [];
     mockState.inserts = [];
     mockState.insertResult = { data: null, error: null };
+    membershipOrderCalls.length = 0;
+    characterOrderCalls.length = 0;
 
     auth.mockResolvedValue({
       user: {
@@ -217,6 +233,30 @@ describe('POST /api/group/members', () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: 'Invalid game' });
+  });
+
+  it('orders membership rosters by role and then ID', async () => {
+    mockState.selectMembershipQueue = [{ role: 'admin', user_id: 'actor-user-id' }];
+    const response = await GET({
+      url: 'http://localhost/api/group/members?group_id=group-1&view=memberships',
+    } as NextRequest);
+
+    expect(response.status).toBe(200);
+    expect(membershipOrderCalls).toEqual([['role', undefined], ['id', undefined]]);
+  });
+
+  it('orders character rosters by main status, name and then ID', async () => {
+    mockState.selectMembershipQueue = [{ role: 'admin', user_id: 'actor-user-id' }];
+    const response = await GET({
+      url: 'http://localhost/api/group/members?group_id=group-1&view=characters',
+    } as NextRequest);
+
+    expect(response.status).toBe(200);
+    expect(characterOrderCalls).toEqual([
+      ['is_main', { ascending: false }],
+      ['name', undefined],
+      ['id', undefined],
+    ]);
   });
 
   it('applies under transitional v2 with the signed identity and group default, not request-supplied identity/role', async () => {
