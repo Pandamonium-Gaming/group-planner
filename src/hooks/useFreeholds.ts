@@ -108,7 +108,8 @@ export function useFreeholds(groupId: string | null): UseFreeholdsReturn {
           members:owner_character_id (name)
         `)
         .eq('group_id', groupId)
-        .order('name');
+        .order('name', { ascending: true })
+        .order('id', { ascending: true });
 
       if (fetchError) throw fetchError;
 

@@ -122,7 +122,7 @@ export async function readStandaloneFreeholds(userId: string, groupIdInput: stri
         users: { select: { display_name: true } },
         members: { select: { name: true } },
       },
-      orderBy: { name: 'asc' },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
     });
     const mapped = freeholds.map(({ freehold_buildings, users, members, ...freehold }) => ({
       ...freehold,
