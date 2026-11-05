@@ -24,13 +24,13 @@ export async function readStandaloneActivity(userId: string, groupIdInput: strin
       tx.member_activity_summary.findMany({
         where: { group_id: groupId, ...(!isOfficer ? { user_id: userId } : {}) },
         include: { users: { select: { display_name: true } } },
-        orderBy: { total_activities_30d: 'desc' },
+        orderBy: [{ total_activities_30d: 'desc' }, { user_id: 'asc' }],
       }),
       isOfficer
         ? tx.inactivity_alerts.findMany({
           where: { group_id: groupId, is_acknowledged: false },
           include: { users_inactivity_alerts_user_idTousers: { select: { display_name: true } } },
-          orderBy: { days_inactive: 'desc' },
+          orderBy: [{ days_inactive: 'desc' }, { id: 'asc' }],
         })
         : Promise.resolve([]),
     ]);

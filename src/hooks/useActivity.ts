@@ -82,7 +82,8 @@ export function useActivity(groupId: string | null): UseActivityReturn {
         .from('member_activity_summary')
         .select('*')
         .eq('group_id', groupId)
-        .order('total_activities_30d', { ascending: false });
+        .order('total_activities_30d', { ascending: false })
+        .order('user_id', { ascending: true });
 
       if (summaryError) throw summaryError;
       setActivitySummaries((summaries || []) as ActivitySummaryWithUser[]);
@@ -93,7 +94,8 @@ export function useActivity(groupId: string | null): UseActivityReturn {
         .select('*')
         .eq('group_id', groupId)
         .eq('is_acknowledged', false)
-        .order('days_inactive', { ascending: false });
+        .order('days_inactive', { ascending: false })
+        .order('id', { ascending: true });
 
       if (alertError) throw alertError;
       setInactivityAlerts((alerts || []) as InactivityAlertWithUser[]);
