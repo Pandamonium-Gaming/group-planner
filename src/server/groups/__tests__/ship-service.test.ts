@@ -48,7 +48,7 @@ it('returns only the ship-overview character projection shared with Supabase', a
   expect(mockFindMembers).toHaveBeenCalledWith({
     where: { group_id: '11111111-1111-4111-8111-111111111112', game_slug: 'starcitizen' },
     select: shipOverviewCharacterSelect,
-    orderBy: [{ is_main: 'desc' }, { name: 'asc' }],
+    orderBy: [{ is_main: 'desc' }, { name: 'asc' }, { id: 'asc' }],
   });
   expect(result.characters).toHaveLength(1);
   expect(Object.keys(result.characters[0]).sort()).toEqual([...Object.keys(shipOverviewCharacterSelect), 'professions'].sort());

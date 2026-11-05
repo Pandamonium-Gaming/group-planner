@@ -48,7 +48,7 @@ export async function readStandaloneShips(userId: string, groupId: string, gameS
   return getPrisma().$transaction(async tx => {
     await shipAccess(tx, userId, groupId);
     const characters = await tx.members.findMany({ where: { group_id: groupId, game_slug: gameSlug },
-      select: shipOverviewCharacterSelect, orderBy: [{ is_main: 'desc' }, { name: 'asc' }] });
+      select: shipOverviewCharacterSelect, orderBy: [{ is_main: 'desc' }, { name: 'asc' }, { id: 'asc' }] });
     const ships = await tx.character_ships.findMany({ where: { character_id: { in: characters.map(character => character.id) } } });
     return {
       characters: characters.map(character => ({ ...character, professions: [] })),

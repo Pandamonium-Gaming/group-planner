@@ -113,7 +113,8 @@ export async function GET(request: NextRequest) {
       .eq('group_id', groupId)
       .eq('game_slug', gameSlug)
       .order('is_main', { ascending: false })
-      .order('name');
+      .order('name', { ascending: true })
+      .order('id', { ascending: true });
 
     if (charactersError) {
       console.error('Error fetching characters:', charactersError);

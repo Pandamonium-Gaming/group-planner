@@ -18,6 +18,7 @@ const mockMutate = jest.mocked(mutateStandaloneShip);
 const originalBackend = process.env.APP_DATA_BACKEND;
 const originalSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const originalSupabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const characterOrderCalls: Array<[string, { ascending?: boolean }?]> = [];
 
 const request = (body: unknown = {}, badJson = false, url = 'http://localhost/api/group/ships-overview?group_id=group-1') => ({
   url,
@@ -27,6 +28,7 @@ const request = (body: unknown = {}, badJson = false, url = 'http://localhost/ap
 
 beforeEach(() => {
   jest.clearAllMocks();
+  characterOrderCalls.length = 0;
   process.env.APP_DATA_BACKEND = 'postgres';
   auth.mockResolvedValue({ user: { id: 'signed-user' } });
   jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -85,11 +87,13 @@ it('requires an approved legacy membership and reads only Star Citizen character
   membershipQuery.eq.mockReturnValue(membershipQuery);
   const characterQuery = {
     eq: jest.fn(),
-    order: jest.fn(),
+    order: jest.fn((column: string, options?: { ascending?: boolean }) => {
+      characterOrderCalls.push([column, options]);
+      return characterQuery;
+    }),
     then: (resolve: (value: { data: never[]; error: null }) => unknown) => resolve({ data: [], error: null }),
   };
   characterQuery.eq.mockReturnValue(characterQuery);
-  characterQuery.order.mockReturnValue(characterQuery);
   const characterSelect = jest.fn(() => characterQuery);
   const from = jest.fn((table: string) => {
     if (table === 'group_members') return { select: jest.fn(() => membershipQuery) };
@@ -103,6 +107,11 @@ it('requires an approved legacy membership and reads only Star Citizen character
   expect(response.status).toBe(200);
   expect(characterQuery.eq).toHaveBeenCalledWith('game_slug', 'starcitizen');
   expect(characterSelect).toHaveBeenCalledWith(shipOverviewCharacterColumns);
+  expect(characterOrderCalls).toEqual([
+    ['is_main', { ascending: false }],
+    ['name', { ascending: true }],
+    ['id', { ascending: true }],
+  ]);
 
   membershipQuery.maybeSingle.mockResolvedValueOnce({ data: { role: 'pending' }, error: null });
   const pendingResponse = await GET(request());
