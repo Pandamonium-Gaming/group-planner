@@ -1,5 +1,5 @@
 import { getPrisma } from '@/server/data/prisma';
-import { readStandaloneMembers } from '../member-service';
+import { readStandaloneGroupGames, readStandaloneMembers } from '../member-service';
 
 jest.mock('@/server/data/prisma', () => ({ getPrisma: jest.fn() }));
 
@@ -11,6 +11,7 @@ describe('readStandaloneMembers ordering', () => {
   const findUnique = jest.fn();
   const findMemberships = jest.fn();
   const findCharacters = jest.fn();
+  const findGames = jest.fn();
   const transaction = jest.fn();
 
   beforeEach(() => {
@@ -18,9 +19,11 @@ describe('readStandaloneMembers ordering', () => {
     findUnique.mockResolvedValue({ role: 'member' });
     findMemberships.mockResolvedValue([]);
     findCharacters.mockResolvedValue([]);
+    findGames.mockResolvedValue([]);
     transaction.mockImplementation((callback: (tx: unknown) => unknown) => callback({
       group_members: { findUnique, findMany: findMemberships },
       members: { findMany: findCharacters },
+      group_games: { findMany: findGames },
     }));
     mockGetPrisma.mockReturnValue({ $transaction: transaction } as never);
   });
@@ -38,6 +41,14 @@ describe('readStandaloneMembers ordering', () => {
 
     expect(findCharacters).toHaveBeenCalledWith(expect.objectContaining({
       orderBy: [{ is_main: 'desc' }, { name: 'asc' }, { id: 'asc' }],
+    }));
+  });
+
+  it('orders group games by creation time and then ID', async () => {
+    await readStandaloneGroupGames(userId, groupId);
+
+    expect(findGames).toHaveBeenCalledWith(expect.objectContaining({
+      orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
     }));
   });
 });

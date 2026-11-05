@@ -95,7 +95,8 @@ export async function GET(request: NextRequest) {
     .from('group_games')
     .select('game_slug, archived')
     .eq('group_id', groupId)
-    .order('created_at');
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true });
 
   if (queryError) {
     return NextResponse.json({ error: 'Failed to load games', details: queryError.message }, { status: 500 });

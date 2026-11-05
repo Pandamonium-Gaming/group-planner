@@ -79,6 +79,7 @@
 * Integrated released game deletion and stale-write guards into standalone PostgreSQL with forward-only migrations, preserving prior migration checksums. Standalone deletion now requires archive/name confirmation, keeps the last game, removes only game-tagged data and records the signed actor without enabling notification delivery.
 * Removed direct Supabase fallbacks from v2 character operations, membership applications and game configuration. Pending applicants can check their own status without requesting private rosters, and character-save errors remain local to the operation instead of replacing the group page.
 * Stabilized member roster ordering across Supabase and PostgreSQL with character and membership ID tie-breakers.
+* Stabilized group-game configuration ordering across Supabase and PostgreSQL with an ID tie-breaker.
 * Routed standalone profile updates, group discovery and permission identity checks through local PostgreSQL services without Supabase fallbacks; group discovery returns an explicit credential-free field set. Carried migration 018 into the standalone migration history.
 * Removed the home-page remove button for games; games are now archived and permanently deleted from Game Management.
 * Changed `DELETE /api/group/games` to require `{ groupId, gameSlug, confirmName }`: the caller must be a group admin, the game must be archived and `confirmName` must match the game name. It now deletes the game's data instead of only the `group_games` row.

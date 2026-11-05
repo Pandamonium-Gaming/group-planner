@@ -136,7 +136,7 @@ export async function readStandaloneGroupGames(userId: string, groupId: string) 
     const membership = await tx.group_members.findUnique({ where: { group_id_user_id: { group_id: groupId, user_id: userId } } });
     if (!membership || membership.role === 'pending') forbidden();
     return tx.group_games.findMany({ where: { group_id: groupId },
-      select: { game_slug: true, archived: true }, orderBy: { created_at: 'asc' } });
+      select: { game_slug: true, archived: true }, orderBy: [{ created_at: 'asc' }, { id: 'asc' }] });
   });
 }
 
