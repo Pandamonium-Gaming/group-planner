@@ -12,7 +12,11 @@ jest.mock('next/server', () => ({
 }));
 jest.mock('@/auth', () => ({ auth: jest.fn() }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
-jest.mock('@/server/groups/event-service', () => ({ mutateStandaloneEvent: jest.fn(), readStandaloneEvents: jest.fn(), readStandalonePublicEvents: jest.fn() }));
+jest.mock('@/server/groups/event-service', () => ({
+  mutateStandaloneEvent: jest.fn(),
+  readStandaloneEvents: jest.fn(),
+  readStandalonePublicEvents: jest.fn(),
+}));
 jest.mock('@/server/permissions/group-permissions-service', () => ({ getGroupPermissionsSnapshot: jest.fn() }));
 const { auth } = jest.requireMock('@/auth') as { auth: jest.Mock };
 const backend = process.env.APP_DATA_BACKEND;
@@ -65,7 +69,7 @@ it('omits guest email from legacy member event rosters', async () => {
   for (const method of ['eq', 'neq']) membershipQuery[method] = jest.fn(() => membershipQuery as never);
   membershipQuery.maybeSingle = jest.fn().mockResolvedValue({ data: { role: 'member' }, error: null });
   const eventQuery: Record<string, jest.Mock> = {};
-  for (const method of ['eq', 'gte']) eventQuery[method] = jest.fn(() => eventQuery as never);
+  for (const method of ['eq', 'gte', 'in']) eventQuery[method] = jest.fn(() => eventQuery as never);
   eventQuery.order = jest.fn(() => eventQuery as never);
   eventQuery.order.mockReturnValueOnce(eventQuery as never).mockResolvedValueOnce({ data: [], error: null });
   const announcementsQuery: Record<string, jest.Mock> = {};
@@ -81,9 +85,15 @@ it('omits guest email from legacy member event rosters', async () => {
   });
   jest.mocked(createClient).mockReturnValue({ from } as never);
 
-  const response = await GET(request);
+  const aliasRequest = {
+    ...request,
+    url: 'http://localhost/api/group/events?group_id=group-one&game_slug=star-citizen',
+    nextUrl: new URL('http://localhost/api/group/events?group_id=group-one&game_slug=star-citizen'),
+  } as NextRequest;
+  const response = await GET(aliasRequest);
 
   expect(response.status).toBe(200);
+  expect(eventQuery.in).toHaveBeenCalledWith('game_slug', ['starcitizen', 'star-citizen', 'sc']);
   expect(await response.json()).toMatchObject({ current_user_id: 'signed-user' });
   const selection = eventSelect.mock.calls[0][0] as string;
   expect(selection).toContain(`guest_event_rsvps (${EVENT_GUEST_RSVP_SELECT})`);
@@ -97,6 +107,24 @@ it('omits guest email from legacy member event rosters', async () => {
     ['created_at', { ascending: false }],
     ['id', { ascending: true }],
   ]);
+});
+it('rejects unsupported legacy event game filters', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  const from = jest.fn();
+  jest.mocked(createClient).mockReturnValue({ from } as never);
+  const invalidRequest = {
+    ...request,
+    url: 'http://localhost/api/group/events?group_id=group-one&game_slug=unknown',
+    nextUrl: new URL('http://localhost/api/group/events?group_id=group-one&game_slug=unknown'),
+  } as NextRequest;
+
+  const response = await GET(invalidRequest);
+
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: 'Invalid game' });
+  expect(from).not.toHaveBeenCalled();
 });
 it('requires effective event-read permission and surfaces permission lookup failures', async () => {
   process.env.APP_DATA_BACKEND = 'supabase';

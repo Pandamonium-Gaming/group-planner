@@ -2,8 +2,19 @@
 // Event Types and Helpers
 // =====================================================
 
+import { GAMES } from '@/lib/games';
+
 export type EventType = 'raid' | 'siege' | 'gathering' | 'social' | 'farming_glint' | 'farming_materials' | 'farming_gear' | 'farming_other' | 'other' | 'missions' | 'salvaging' | 'pirating' | 'bounty_hunting' | 'dungeon' | 'leveling' | 'world_pvp' | 'battleground_pvp' | 'arena_pvp';
 export type RsvpStatus = 'attending' | 'maybe' | 'declined' | 'waitlisted';
+
+export function normalizeEventGameSlug(value: unknown): string | null {
+  const slug = value === 'sc' || value === 'star-citizen' ? 'starcitizen' : value;
+  return typeof slug === 'string' && Object.hasOwn(GAMES, slug) ? slug : null;
+}
+
+export function eventGameAliases(game: string): string[] {
+  return game === 'starcitizen' ? ['starcitizen', 'star-citizen', 'sc'] : [game];
+}
 
 // Event type display config
 export const EVENT_TYPES: Record<EventType, { 

@@ -7,6 +7,11 @@ jest.mock('next/server', () => ({ NextResponse: {
 jest.mock('@/auth', () => ({ auth: jest.fn().mockResolvedValue({ user: { id: 'admin' } }) }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
 jest.mock('@/server/groups/event-route', () => ({ standaloneEventRequest: jest.fn() }));
+jest.mock('@/server/permissions/group-permissions-service', () => ({
+  getGroupPermissionsSnapshot: jest.fn().mockResolvedValue({
+    groupId: 'group', userId: 'admin', role: 'admin', permissions: ['events_read'],
+  }),
+}));
 
 const { createClient } = jest.requireMock('@supabase/supabase-js') as { createClient: jest.Mock };
 const insert = jest.fn();
@@ -28,7 +33,7 @@ beforeEach(() => {
     from: (table: string) => {
       const query = {
         select: (columns: string) => { select(table, columns); return query; }, eq: () => query, neq: () => query,
-        gte: () => query, order: () => query, limit: () => query,
+        gte: () => query, in: () => query, order: () => query, limit: () => query,
         maybeSingle: async () => ({ data: table === 'group_members' ? { role: 'admin' } : previous, error: null }),
         single: async () => (singleError ? { data: null, error: singleError } : { data: previous, error: null }),
         insert: (data: unknown) => { insert(data); return query; },

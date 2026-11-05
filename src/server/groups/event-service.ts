@@ -1,18 +1,16 @@
 import { Prisma, type events } from '@prisma/client';
 import { getPrisma } from '@/server/data/prisma';
 import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
-import { GAMES } from '@/lib/games';
-import { EVENT_ROLES, isEventTypeAllowedForGame } from '@/lib/events';
+import { EVENT_ROLES, eventGameAliases, isEventTypeAllowedForGame, normalizeEventGameSlug } from '@/lib/events';
 import { groupLock, memberId, memberObject, MemberRequestError } from './member-request';
 import { promoteEventWaitlist } from './event-waitlist';
 
 const fail = (status: number, message: string): never => { throw new MemberRequestError(status, message); };
 export function eventGame(value: unknown): string {
-  const slug = value === 'sc' || value === 'star-citizen' ? 'starcitizen' : value;
-  if (typeof slug !== 'string' || !Object.hasOwn(GAMES, slug)) return fail(400, 'Invalid game');
+  const slug = normalizeEventGameSlug(value);
+  if (!slug) return fail(400, 'Invalid game');
   return slug;
 }
-const gameAliases = (game: string) => game === 'starcitizen' ? ['starcitizen', 'star-citizen', 'sc'] : [game];
 async function permissions(tx: Prisma.TransactionClient, userId: string, groupId: string) {
   const snapshot = await getGroupPermissionsSnapshot(groupId, [userId], tx);
   if (!snapshot?.role || snapshot.role === 'pending') return fail(403, 'Forbidden');
@@ -23,10 +21,10 @@ function requirePermission(grants: string[], permission: string) {
 }
 async function activeGame(tx: Prisma.TransactionClient, groupId: string, game: string) {
   const games = await tx.group_games.findMany({ where: { group_id: groupId }, select: { game_slug: true, archived: true } });
-  if (games.length && !games.some(row => gameAliases(game).includes(row.game_slug))) {
+  if (games.length && !games.some(row => eventGameAliases(game).includes(row.game_slug))) {
     throw new MemberRequestError(409, 'This game is no longer enabled for the group', 'game_not_enabled');
   }
-  if (games.length && !games.some(row => gameAliases(game).includes(row.game_slug) && !row.archived)) fail(409, 'Game is archived');
+  if (games.length && !games.some(row => eventGameAliases(game).includes(row.game_slug) && !row.archived)) fail(409, 'Game is archived');
 }
 export async function lockEventGroup(tx: Prisma.TransactionClient, groupId: string, actor: string | null) {
   await groupLock(tx, groupId, actor);
@@ -104,7 +102,7 @@ export async function readStandaloneEvents(userId: string, groupId: string, game
   return getPrisma().$transaction(async tx => {
     const grants = await permissions(tx, userId, groupId);
     requirePermission(grants, 'events_read');
-    const events = await tx.events.findMany({ where: { group_id: groupId, game_slug: { in: gameAliases(game) },
+    const events = await tx.events.findMany({ where: { group_id: groupId, game_slug: { in: eventGameAliases(game) },
       starts_at: { gte: new Date(Date.now() - 86400000) } }, orderBy: [{ starts_at: 'asc' }, { id: 'asc' }], include: rosterInclude });
     const announcements = await tx.announcements.findMany({ where: { group_id: groupId },
       orderBy: [{ is_pinned: 'desc' }, { created_at: 'desc' }, { id: 'asc' }], take: 20 });
@@ -191,7 +189,7 @@ export async function mutateStandaloneEvent(userId: string, input: unknown) {
       const role = body.role === null || body.role === undefined ? null : typeof body.role === 'string' && Object.hasOwn(EVENT_ROLES, body.role) ? body.role : fail(400, 'Invalid event role');
       const characterId = body.character_id === null || body.character_id === undefined ? null : memberId(body.character_id);
       if (characterId) {
-        const character = await tx.members.findFirst({ where: { id: characterId, group_id: groupId, user_id: target, game_slug: { in: gameAliases(eventGame(event.game_slug)) } } });
+        const character = await tx.members.findFirst({ where: { id: characterId, group_id: groupId, user_id: target, game_slug: { in: eventGameAliases(eventGame(event.game_slug)) } } });
         if (!character) fail(400, 'Character must belong to this member, group and game');
       }
       if (body.status === 'attending' && role === null && (event.game_slug === 'ror'

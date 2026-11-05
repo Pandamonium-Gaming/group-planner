@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { auth } from '@/auth';
 import { roleHasPermission, type GroupRole } from '@/lib/permissions';
-import { EVENT_GUEST_RSVP_SELECT, isEventTypeAllowedForGame } from '@/lib/events';
+import { EVENT_GUEST_RSVP_SELECT, eventGameAliases, isEventTypeAllowedForGame, normalizeEventGameSlug } from '@/lib/events';
 import { gameNotEnabledResponse, isGameNotEnabledError } from '@/server/game-write-errors';
 import { getDataBackend } from '@/server/data/backend';
 import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
@@ -78,6 +78,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
+  const game = normalizeEventGameSlug(gameSlug);
+  if (!game) return NextResponse.json({ error: 'Invalid game' }, { status: 400 });
+
   const eventsQuery = supabaseAdmin
     .from('events')
     .select(`
@@ -90,7 +93,7 @@ export async function GET(request: NextRequest) {
       guest_event_rsvps (${EVENT_GUEST_RSVP_SELECT})
     `)
     .eq('group_id', groupId)
-    .eq('game_slug', gameSlug)
+    .in('game_slug', eventGameAliases(game))
     .gte('starts_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
     .order('starts_at', { ascending: true })
     .order('id', { ascending: true });
