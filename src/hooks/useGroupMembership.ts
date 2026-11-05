@@ -179,7 +179,8 @@ export function useGroupMembership(groupId: string | null, userId: string | null
           users!group_members_user_id_fkey(display_name, discord_username, discord_avatar)
         `)
         .eq('group_id', groupId)
-        .order('role');
+        .order('role')
+        .order('id');
 
       if (fetchError) throw fetchError;
 

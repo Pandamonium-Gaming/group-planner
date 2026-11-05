@@ -81,6 +81,7 @@
 * Stabilized member roster ordering across Supabase and PostgreSQL with character and membership ID tie-breakers.
 * Stabilized group-game configuration ordering across Supabase and PostgreSQL with an ID tie-breaker.
 * Stabilized Star Citizen ship-overview character ordering across Supabase and PostgreSQL with an ID tie-breaker.
+* Stabilized legacy member-management roster ordering to match the PostgreSQL role and ID order.
 * Routed standalone profile updates, group discovery and permission identity checks through local PostgreSQL services without Supabase fallbacks; group discovery returns an explicit credential-free field set. Carried migration 018 into the standalone migration history.
 * Removed the home-page remove button for games; games are now archived and permanently deleted from Game Management.
 * Changed `DELETE /api/group/games` to require `{ groupId, gameSlug, confirmName }`: the caller must be a group admin, the game must be archived and `confirmName` must match the game name. It now deletes the game's data instead of only the `group_games` row.
