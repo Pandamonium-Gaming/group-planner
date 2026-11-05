@@ -204,7 +204,8 @@ export async function GET(request: NextRequest) {
           .from('recruitment_applications')
           .select(recruitmentApplicationColumns)
           .eq('group_id', groupId)
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true });
 
         if (appsError) {
           return NextResponse.json({ error: 'Failed to load recruitment applications', details: appsError.message }, { status: 500 });

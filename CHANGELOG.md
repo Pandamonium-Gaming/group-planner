@@ -127,6 +127,7 @@
 * Stabilized event and announcement ordering across data backends with ID tie-breakers.
 * Rejected malformed public event group filters consistently across data backends.
 * Stabilized build-comment ordering across data backends with an ID tie-breaker.
+* Stabilized recruitment application ordering across data backends with an ID tie-breaker.
 * Kept Discord announcement links and webhook log references in the game from which they were posted.
 
 * Prevented shared API session checks from invoking Auth.js on the legacy Supabase authentication stack, including group permission requests.

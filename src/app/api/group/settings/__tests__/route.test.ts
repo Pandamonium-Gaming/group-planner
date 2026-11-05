@@ -136,7 +136,8 @@ describe('POST /api/group/settings', () => {
 
     const applicationQuery: Record<string, jest.Mock> = {};
     applicationQuery.eq = jest.fn(() => applicationQuery as never);
-    applicationQuery.order = jest.fn().mockResolvedValue({
+    applicationQuery.order = jest.fn(() => applicationQuery as never);
+    applicationQuery.order.mockReturnValueOnce(applicationQuery as never).mockResolvedValueOnce({
       data: [{ id: 'application-1', group_id: 'group-1', discord_username: 'player', status: 'pending' }],
       error: null,
     });
@@ -171,6 +172,10 @@ describe('POST /api/group/settings', () => {
     expect(applicationSelect).toHaveBeenCalledWith(recruitmentApplicationColumns);
     expect(recruitmentApplicationColumns).not.toContain('*');
     expect(recruitmentApplicationColumns.split(', ').sort()).toEqual(Object.keys(recruitmentApplicationSelect).sort());
+    expect(applicationQuery.order.mock.calls).toEqual([
+      ['created_at', { ascending: false }],
+      ['id', { ascending: true }],
+    ]);
   });
 
   it('rejects unknown fields instead of returning a partial settings projection', async () => {
