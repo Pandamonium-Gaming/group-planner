@@ -4,6 +4,7 @@ import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissi
 import { getRoleHierarchy } from '@/lib/permissions';
 import shipsData from '@/config/games/star-citizen-ships.json';
 import { groupLock, MemberRequestError, memberId, memberObject } from './member-request';
+import { shipOverviewCharacterSelect } from './ship-contract';
 
 async function shipAccess(tx: Prisma.TransactionClient, userId: string, groupId: string) {
   const permissions = await getGroupPermissionsSnapshot(groupId, [userId], tx);
@@ -47,7 +48,7 @@ export async function readStandaloneShips(userId: string, groupId: string, gameS
   return getPrisma().$transaction(async tx => {
     await shipAccess(tx, userId, groupId);
     const characters = await tx.members.findMany({ where: { group_id: groupId, game_slug: gameSlug },
-      orderBy: [{ is_main: 'desc' }, { name: 'asc' }] });
+      select: shipOverviewCharacterSelect, orderBy: [{ is_main: 'desc' }, { name: 'asc' }] });
     const ships = await tx.character_ships.findMany({ where: { character_id: { in: characters.map(character => character.id) } } });
     return {
       characters: characters.map(character => ({ ...character, professions: [] })),

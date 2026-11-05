@@ -4,6 +4,7 @@ import { POST, DELETE } from '@/app/api/group/ships/route';
 import { GET } from '@/app/api/group/ships-overview/route';
 import { MemberRequestError } from '../member-request';
 import { mutateStandaloneShip, readStandaloneShips } from '../ship-service';
+import { shipOverviewCharacterColumns } from '../ship-contract';
 
 jest.mock('next/server', () => ({
   NextResponse: { json: (body: unknown, init?: ResponseInit) => ({ status: init?.status ?? 200, json: async () => body }) },
@@ -101,6 +102,7 @@ it('requires an approved legacy membership and reads only Star Citizen character
 
   expect(response.status).toBe(200);
   expect(characterQuery.eq).toHaveBeenCalledWith('game_slug', 'starcitizen');
+  expect(characterSelect).toHaveBeenCalledWith(shipOverviewCharacterColumns);
 
   membershipQuery.maybeSingle.mockResolvedValueOnce({ data: { role: 'pending' }, error: null });
   const pendingResponse = await GET(request());

@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { auth } from '@/auth';
 import { getDataBackend } from '@/server/data/backend';
 import { standaloneShipRequest } from '@/server/groups/ship-route';
+import { shipOverviewCharacterColumns } from '@/server/groups/ship-contract';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -108,7 +109,7 @@ export async function GET(request: NextRequest) {
 
     const { data: characters, error: charactersError } = await supabaseAdmin
       .from('members')
-      .select('id, group_id, user_id, discord_id, game_slug, name, race, primary_archetype, secondary_archetype, level, is_main, created_at')
+      .select(shipOverviewCharacterColumns)
       .eq('group_id', groupId)
       .eq('game_slug', gameSlug)
       .order('is_main', { ascending: false })
