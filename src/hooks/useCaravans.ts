@@ -117,14 +117,17 @@ export function useCaravans(groupId: string | null): UseCaravansReturn {
 
       if (fetchError) throw fetchError;
 
-      const transformed = (data || []).map((c) => ({
-        ...c,
-        escorts: (c.caravan_escorts || []).map((e: Record<string, unknown>) => ({
-          ...e,
-          character: e.members,
-        })),
-        waypoints: (c.caravan_waypoints || []).sort((a: { order_index: number }, b: { order_index: number }) => a.order_index - b.order_index),
-      })) as CaravanEventWithDetails[];
+      const transformed = [...(data || [])]
+        .sort((a, b) => Date.parse(a.departure_at) - Date.parse(b.departure_at) || a.id.localeCompare(b.id))
+        .map((c) => ({
+          ...c,
+          escorts: (c.caravan_escorts || []).map((e: Record<string, unknown>) => ({
+            ...e,
+            character: e.members,
+          })),
+          waypoints: (c.caravan_waypoints || []).sort((a: { id: string; order_index: number }, b: { id: string; order_index: number }) =>
+            a.order_index - b.order_index || a.id.localeCompare(b.id)),
+        })) as CaravanEventWithDetails[];
 
       setCaravans(transformed);
     } catch (err) {

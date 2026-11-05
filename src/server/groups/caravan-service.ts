@@ -146,7 +146,7 @@ export async function readStandaloneCaravans(userId: string, groupIdInput: strin
         caravan_escorts: { include: { members: { select: { name: true } } } },
         caravan_waypoints: true,
       },
-      orderBy: { departure_at: 'asc' },
+      orderBy: [{ departure_at: 'asc' }, { id: 'asc' }],
     });
     return {
       caravans: rows.map(({ caravan_escorts, caravan_waypoints, ...caravan }) => ({
@@ -155,7 +155,7 @@ export async function readStandaloneCaravans(userId: string, groupIdInput: strin
           ...escort,
           character: members,
         })),
-        waypoints: caravan_waypoints.sort((a, b) => a.order_index - b.order_index),
+        waypoints: caravan_waypoints.sort((a, b) => a.order_index - b.order_index || a.id.localeCompare(b.id)),
       })),
     };
   }, { isolationLevel: 'RepeatableRead' });
