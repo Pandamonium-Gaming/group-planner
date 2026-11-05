@@ -182,7 +182,8 @@ export function useSiegeEvents(groupId: string | null): UseSiegeEventsReturn {
           )
         `)
         .eq('group_id', groupId)
-        .order('starts_at', { ascending: true });
+        .order('starts_at', { ascending: true })
+        .order('id', { ascending: true });
 
       if (siegeError) throw siegeError;
 

@@ -108,7 +108,8 @@ describe('useSiegeEvents', () => {
     it('should initialize with empty state and loading true', async () => {
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: [], error: null }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: [], error: null }),
         }),
       };
 
@@ -140,7 +141,8 @@ describe('useSiegeEvents', () => {
     it('should expose all required methods and properties', async () => {
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: [], error: null }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: [], error: null }),
         }),
       };
 
@@ -178,10 +180,20 @@ describe('useSiegeEvents', () => {
 
   describe('Data Fetching', () => {
     it('should fetch sieges with nested roster and character data', async () => {
+      const orderCalls: Array<[string, { ascending?: boolean }]> = [];
+      const query = {
+        eq: jest.fn(),
+        order: jest.fn(),
+        then: (resolve: (result: { data: unknown; error: unknown }) => unknown) =>
+          resolve({ data: mockSiegeData, error: null }),
+      };
+      query.eq.mockReturnValue(query);
+      query.order.mockImplementation((column: string, options: { ascending?: boolean }) => {
+        orderCalls.push([column, options]);
+        return query;
+      });
       const mockSelectQuery = {
-        eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: mockSiegeData, error: null }),
-        }),
+        eq: jest.fn().mockReturnValue(query),
       };
 
       (supabase.from as jest.Mock).mockReturnValue({
@@ -197,12 +209,17 @@ describe('useSiegeEvents', () => {
       expect(result.current.sieges).toHaveLength(2);
       expect(result.current.sieges[0].title).toBe('Castle Siege Alpha');
       expect(result.current.sieges[0].roster).toHaveLength(1);
+      expect(orderCalls).toEqual([
+        ['starts_at', { ascending: true }],
+        ['id', { ascending: true }],
+      ]);
     });
 
     it('should transform roster data with character enrichment', async () => {
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: mockSiegeData, error: null }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: mockSiegeData, error: null }),
         }),
       };
 
@@ -228,7 +245,8 @@ describe('useSiegeEvents', () => {
       const mockError = new Error('Database connection failed');
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: null, error: mockError }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: null, error: mockError }),
         }),
       };
 
@@ -251,7 +269,8 @@ describe('useSiegeEvents', () => {
     it('should create a new siege event', async () => {
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: [], error: null }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: [], error: null }),
         }),
       };
 
@@ -305,7 +324,8 @@ describe('useSiegeEvents', () => {
     it('should update an existing siege event', async () => {
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: mockSiegeData, error: null }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: mockSiegeData, error: null }),
         }),
       };
 
@@ -346,7 +366,8 @@ describe('useSiegeEvents', () => {
     it('should cancel a siege event', async () => {
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: mockSiegeData, error: null }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: mockSiegeData, error: null }),
         }),
       };
 
@@ -385,7 +406,8 @@ describe('useSiegeEvents', () => {
     it('should set siege result after completion', async () => {
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: mockSiegeData, error: null }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: mockSiegeData, error: null }),
         }),
       };
 
@@ -426,7 +448,8 @@ describe('useSiegeEvents', () => {
     it('should sign up a character for a siege', async () => {
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: mockSiegeData, error: null }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: mockSiegeData, error: null }),
         }),
       };
 
@@ -471,7 +494,8 @@ describe('useSiegeEvents', () => {
     it('should withdraw a character from a siege', async () => {
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: mockSiegeData, error: null }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: mockSiegeData, error: null }),
         }),
       };
 
@@ -508,7 +532,8 @@ describe('useSiegeEvents', () => {
     it('should update roster status with conditional timestamps', async () => {
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: mockSiegeData, error: null }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: mockSiegeData, error: null }),
         }),
       };
 
@@ -550,7 +575,8 @@ describe('useSiegeEvents', () => {
     it('should filter upcoming sieges (future dates, not cancelled)', async () => {
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: mockSiegeData, error: null }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: mockSiegeData, error: null }),
         }),
       };
 
@@ -576,7 +602,8 @@ describe('useSiegeEvents', () => {
     it('should re-fetch all siege data when refresh is called', async () => {
       const mockSelectQuery = {
         eq: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data: mockSiegeData, error: null }),
+          order: jest.fn().mockReturnThis(),
+          then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => resolve({ data: mockSiegeData, error: null }),
         }),
       };
 

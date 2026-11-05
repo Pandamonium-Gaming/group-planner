@@ -97,7 +97,7 @@ export async function readStandaloneSieges(userId: string, groupIdInput: string)
           },
         },
       },
-      orderBy: { starts_at: 'asc' },
+      orderBy: [{ starts_at: 'asc' }, { id: 'asc' }],
     });
   }, { isolationLevel: 'RepeatableRead' });
 }
