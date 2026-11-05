@@ -232,7 +232,8 @@ export function useGroupData(groupSlug: string, gameSlug?: string): UseGroupData
           .eq('group_id', groupData.id)
           .eq('game_slug', gameSlug || 'aoc')
           .order('is_main', { ascending: false })
-          .order('name');
+          .order('name', { ascending: true })
+          .order('id', { ascending: true });
 
         if (charactersError) throw charactersError;
         charactersData = (data || []) as CharacterWithProfessions[];

@@ -112,7 +112,23 @@ describe('useGroupData Hook - Phase 2 Sprint 3', () => {
   describe('Data Fetching', () => {
     it('fetches group and characters data on mount', async () => {
       const mockGroup = { id: 'group-1', slug: 'test-group', name: 'Test Group' };
-      
+      const characterOrderCalls: Array<[string, { ascending?: boolean }]> = [];
+      type CharacterQuery = {
+        eq: jest.Mock;
+        order: jest.Mock;
+        then: (resolve: (result: { data: unknown[]; error: null }) => unknown) => unknown;
+      };
+      const characterQuery: CharacterQuery = {
+        eq: jest.fn(),
+        order: jest.fn(),
+        then: (resolve) => resolve({ data: [], error: null }),
+      };
+      characterQuery.eq.mockReturnValue(characterQuery);
+      characterQuery.order.mockImplementation((column: string, options: { ascending?: boolean }) => {
+        characterOrderCalls.push([column, options]);
+        return characterQuery;
+      });
+
       const mockFrom = jest.fn();
       mockFrom
         .mockReturnValueOnce({
@@ -131,23 +147,7 @@ describe('useGroupData Hook - Phase 2 Sprint 3', () => {
         .mockReturnValueOnce({
           select: jest
             .fn()
-            .mockReturnValue({
-              eq: jest
-                .fn()
-                .mockReturnValue({
-                  eq: jest
-                    .fn()
-                    .mockReturnValue({
-                      order: jest
-                        .fn()
-                        .mockReturnValue({
-                          order: jest
-                            .fn()
-                            .mockResolvedValue({ data: [], error: null }),
-                        }),
-                    }),
-                }),
-            }),
+            .mockReturnValue(characterQuery),
         });
 
       mockSupabase.from.mockImplementation(mockFrom);
@@ -160,6 +160,11 @@ describe('useGroupData Hook - Phase 2 Sprint 3', () => {
 
       expect(result.current.group).toEqual(mockGroup);
       expect(result.current.characters).toEqual([]);
+      expect(characterOrderCalls).toEqual([
+        ['is_main', { ascending: false }],
+        ['name', { ascending: true }],
+        ['id', { ascending: true }],
+      ]);
     });
 
     it('handles group fetch error', async () => {
