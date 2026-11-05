@@ -45,9 +45,12 @@ export async function GET(request: NextRequest) {
 
   if (query) {
     const literalQuery = query.replace(/[\\%_]/g, '\\$&');
-    groupsQuery = groupsQuery.ilike('name', `%${literalQuery}%`).order('name').limit(10);
+    groupsQuery = groupsQuery.ilike('name', `%${literalQuery}%`)
+      .order('name', { ascending: true })
+      .order('id', { ascending: true })
+      .limit(10);
   } else {
-    groupsQuery = groupsQuery.order('name');
+    groupsQuery = groupsQuery.order('name', { ascending: true }).order('id', { ascending: true });
   }
 
   const { data, error } = await groupsQuery;

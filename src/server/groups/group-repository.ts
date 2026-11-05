@@ -27,7 +27,7 @@ export async function listStandalonePublicGroups() {
   return getPrisma().groups.findMany({
     where: { is_public: true },
     select: { id: true, slug: true, name: true, group_icon_url: true, public_description: true, recruitment_open: true },
-    orderBy: { name: 'asc' },
+    orderBy: [{ name: 'asc' }, { id: 'asc' }],
   });
 }
 
@@ -35,7 +35,7 @@ export async function searchStandalonePublicGroups(query: string) {
   return getPrisma().groups.findMany({
     where: { is_public: true, name: { contains: query, mode: 'insensitive' } },
     select: { id: true, name: true, slug: true },
-    orderBy: { name: 'asc' },
+    orderBy: [{ name: 'asc' }, { id: 'asc' }],
     take: 10,
   });
 }

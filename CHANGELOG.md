@@ -130,6 +130,7 @@
 * Stabilized recruitment application ordering across data backends with an ID tie-breaker.
 * Normalized legacy event-read game aliases and rejected unsupported game filters.
 * Rejected unsupported game filters in legacy member character reads.
+* Stabilized public-group ordering with an ID tie-breaker across data backends.
 * Kept Discord announcement links and webhook log references in the game from which they were posted.
 
 * Prevented shared API session checks from invoking Auth.js on the legacy Supabase authentication stack, including group permission requests.

@@ -125,7 +125,10 @@ it('searches public groups on the Supabase path with the same projection and lim
   expect(select).toHaveBeenCalledWith('id, name, slug');
   expect(query.eq).toHaveBeenCalledWith('is_public', true);
   expect(query.ilike).toHaveBeenCalledWith('name', '%Example%');
-  expect(query.order).toHaveBeenCalledWith('name');
+  expect(query.order.mock.calls).toEqual([
+    ['name', { ascending: true }],
+    ['id', { ascending: true }],
+  ]);
   expect(query.limit).toHaveBeenCalledWith(10);
 });
 

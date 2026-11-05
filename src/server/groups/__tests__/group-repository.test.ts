@@ -14,7 +14,7 @@ it('searches only public groups with a bounded explicit projection', async () =>
   expect(mockFindMany).toHaveBeenCalledWith({
     where: { is_public: true, name: { contains: 'example', mode: 'insensitive' } },
     select: { id: true, name: true, slug: true },
-    orderBy: { name: 'asc' },
+    orderBy: [{ name: 'asc' }, { id: 'asc' }],
     take: 10,
   });
 });
