@@ -202,10 +202,21 @@ describe('POST /api/group/members', () => {
     mockState.selectMembershipQueue = [{ role: 'member', user_id: 'actor-user-id' }];
     const response = await GET({
       url: 'http://localhost/api/group/members?group_id=group-1&view=unknown',
-    } as NextRequest);
+    } as unknown as NextRequest);
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: 'Invalid member view' });
+  });
+
+  it('rejects unsupported games for character reads', async () => {
+    mockState.selectMembershipQueue = [{ role: 'member', user_id: 'actor-user-id' }];
+    const response = await GET({
+      url: 'http://localhost/api/group/members?group_id=group-1&game_slug=unknown',
+      headers: { get: () => null },
+    } as unknown as NextRequest);
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Invalid game' });
   });
 
   it('applies under transitional v2 with the signed identity and group default, not request-supplied identity/role', async () => {

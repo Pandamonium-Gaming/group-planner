@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { auth } from '@/auth';
 import type { GroupRole } from '@/lib/permissions';
+import { GAMES } from '@/lib/games';
 import { getCurrentMonthKey, getSubscriberShips } from '@/games/starcitizen/config/subscriber-ships';
 import { removeSubscriberShips, syncSubscriberShips, updateSubscriberTier, type SubscriberTier } from '@/lib/subscriberShips';
 import { getWowForeverFaction, isValidWowForeverSelection, resetChangedWowProfessionRanks } from '@/games/wowforever/config';
@@ -318,6 +319,10 @@ export async function GET(request: NextRequest) {
       : (membershipRows || []).filter((row) => row.role !== 'pending');
 
     return NextResponse.json({ members: filteredMemberships || [] });
+  }
+
+  if (!Object.hasOwn(GAMES, gameSlug)) {
+    return NextResponse.json({ error: 'Invalid game' }, { status: 400 });
   }
 
   const { data: characters, error: charactersError } = await supabaseAdmin
