@@ -143,8 +143,9 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
       const { data: catalogData, error: catalogError } = await supabase
         .from('resource_catalog')
         .select('*')
-        .order('category')
-        .order('name');
+        .order('category', { ascending: true })
+        .order('name', { ascending: true })
+        .order('id', { ascending: true });
 
       if (catalogError) throw catalogError;
       setResourceCatalog((catalogData || []) as ResourceCatalog[]);
@@ -166,7 +167,8 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
         `)
         .eq('bank_id', bankData.id)
         .gt('quantity', 0)
-        .order('last_updated_at', { ascending: false });
+        .order('last_updated_at', { ascending: false })
+        .order('id', { ascending: true });
 
       if (inventoryError) throw inventoryError;
 
@@ -186,6 +188,7 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
         `)
         .eq('bank_id', bankData.id)
         .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
         .limit(50);
 
       if (txError) throw txError;
@@ -208,7 +211,8 @@ export function useGuildBank(groupId: string | null): UseGuildBankReturn {
         `)
         .eq('bank_id', bankData.id)
         .in('status', ['pending', 'approved'])
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true });
 
       if (requestError) throw requestError;
 

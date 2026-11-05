@@ -156,20 +156,22 @@ export async function readStandaloneGuildBank(userId: string, groupIdInput: stri
   const groupId = memberId(groupIdInput);
   return getPrisma().$transaction(async tx => {
     const snapshot = await permissionsFor(tx, userId, groupId);
-    const resourceCatalog = await tx.resource_catalog.findMany({ orderBy: [{ category: 'asc' }, { name: 'asc' }] });
+    const resourceCatalog = await tx.resource_catalog.findMany({
+      orderBy: [{ category: 'asc' }, { name: 'asc' }, { id: 'asc' }],
+    });
     const bank = await findBank(tx, groupId);
     if (!bank) return { bank: null, inventory: [], transactions: [], requests: [], resourceCatalog };
 
     const inventoryRows = await tx.bank_inventory.findMany({
       where: { bank_id: bank.id, quantity: { gt: 0 } },
       include: { resource_catalog: true },
-      orderBy: { last_updated_at: 'desc' },
+      orderBy: [{ last_updated_at: 'desc' }, { id: 'asc' }],
     });
     const transactions = snapshot.permissions.includes('guild_bank_view_history')
       ? await tx.bank_transactions.findMany({
         where: { bank_id: bank.id },
         include: { resource_catalog: true, users: { select: { display_name: true } }, members: { select: { name: true } } },
-        orderBy: { created_at: 'desc' },
+        orderBy: [{ created_at: 'desc' }, { id: 'asc' }],
         take: 50,
       })
       : [];
@@ -184,7 +186,7 @@ export async function readStandaloneGuildBank(userId: string, groupIdInput: stri
         users_resource_requests_requested_byTousers: { select: { display_name: true } },
         members: { select: { name: true } },
       },
-      orderBy: { created_at: 'desc' },
+      orderBy: [{ created_at: 'desc' }, { id: 'asc' }],
     });
 
     return {
