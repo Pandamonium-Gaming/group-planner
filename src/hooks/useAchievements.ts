@@ -55,7 +55,8 @@ export function useAchievements(groupId: string | null): UseAchievementsReturn {
       const { data: defs, error: defsError } = await supabase
         .from('achievement_definitions')
         .select('*')
-        .order('sort_order');
+        .order('sort_order', { ascending: true })
+        .order('id', { ascending: true });
 
       if (defsError) throw defsError;
       setDefinitions((defs || []) as AchievementDefinition[]);
@@ -65,7 +66,8 @@ export function useAchievements(groupId: string | null): UseAchievementsReturn {
         .from('group_achievements')
         .select('*')
         .eq('group_id', groupId)
-        .order('created_at');
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true });
 
       if (achieveError) {
         console.error('Error fetching clan achievements:', achieveError);
