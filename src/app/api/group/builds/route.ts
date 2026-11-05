@@ -122,7 +122,8 @@ export async function GET(request: NextRequest) {
         users:user_id (display_name)
       `)
       .eq('build_id', commentsBuildId)
-      .order('created_at');
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true });
 
     if (error) {
       return NextResponse.json({ error: 'Failed to load build comments', details: error.message }, { status: 500 });

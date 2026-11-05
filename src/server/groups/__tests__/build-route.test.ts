@@ -124,6 +124,37 @@ it('does not expose comments for a build the requester cannot read', async () =>
   expect(from).toHaveBeenCalledTimes(1);
 });
 
+it('orders readable build comments by creation time and ID', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  const buildQuery = {
+    eq: jest.fn(),
+    maybeSingle: jest.fn().mockResolvedValue({
+      data: { visibility: 'public', created_by: 'another-user', group_id: null },
+      error: null,
+    }),
+  };
+  buildQuery.eq.mockReturnValue(buildQuery);
+  const commentsQuery: { eq: jest.Mock; order: jest.Mock } = { eq: jest.fn(), order: jest.fn() };
+  commentsQuery.eq.mockReturnValue(commentsQuery);
+  commentsQuery.order.mockReturnValueOnce(commentsQuery).mockResolvedValueOnce({ data: [], error: null });
+  const from = jest.fn((table: string) => {
+    if (table === 'builds') return { select: jest.fn(() => buildQuery) };
+    if (table === 'build_comments') return { select: jest.fn(() => commentsQuery) };
+    throw new Error(`Unexpected table: ${table}`);
+  });
+  jest.mocked(createClient).mockReturnValue({ from } as never);
+
+  const response = await GET(request({}, '?comments_for=public-build'));
+
+  expect(response.status).toBe(200);
+  expect(commentsQuery.order.mock.calls).toEqual([
+    ['created_at', { ascending: true }],
+    ['id', { ascending: true }],
+  ]);
+});
+
 it('surfaces domain and malformed-request errors without leaking unexpected failures', async () => {
   expect((await POST(request({}, '', true))).status).toBe(400);
   mockMutate.mockRejectedValue(new MemberRequestError(403, 'Forbidden'));
