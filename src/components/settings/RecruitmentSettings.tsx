@@ -122,7 +122,8 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
             .from('recruitment_applications')
             .select('*')
             .eq('group_id', groupId)
-            .order('created_at', { ascending: false });
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true });
 
           if (!isMounted) return;
 
