@@ -146,7 +146,8 @@ export function useBuilds(groupId: string | null): UseBuildsReturn {
           *,
           users:created_by (display_name)
         `)
-        .order('likes_count', { ascending: false });
+        .order('likes_count', { ascending: false })
+        .order('id', { ascending: true });
 
       // Filter based on visibility
       if (currentUserId && groupId) {
@@ -474,7 +475,8 @@ export function useBuilds(groupId: string | null): UseBuildsReturn {
         users:user_id (display_name)
       `)
       .eq('build_id', buildId)
-      .order('created_at');
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true });
 
     if (fetchError) throw fetchError;
 

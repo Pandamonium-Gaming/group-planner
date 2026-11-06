@@ -92,6 +92,7 @@
 * Stabilized loot leaderboard and history ordering across Supabase and PostgreSQL.
 * Stabilized event and announcement ordering across Supabase and PostgreSQL.
 * Stabilized party ordering across Supabase and PostgreSQL.
+* Stabilized build and comment ordering across Supabase and PostgreSQL.
 * Routed standalone profile updates, group discovery and permission identity checks through local PostgreSQL services without Supabase fallbacks; group discovery returns an explicit credential-free field set. Carried migration 018 into the standalone migration history.
 * Removed the home-page remove button for games; games are now archived and permanently deleted from Game Management.
 * Changed `DELETE /api/group/games` to require `{ groupId, gameSlug, confirmName }`: the caller must be a group admin, the game must be archived and `confirmName` must match the game name. It now deletes the game's data instead of only the `group_games` row.
