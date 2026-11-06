@@ -82,9 +82,11 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
       // Get alliances where this clan is a member
       const { data: memberships, error: memberError } = await supabase
         .from('alliance_members')
-        .select('alliance_id')
+        .select('id, alliance_id')
         .eq('group_id', groupId)
-        .in('status', ['active', 'pending']);
+        .in('status', ['active', 'pending'])
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true });
 
       if (memberError) throw memberError;
 
@@ -94,7 +96,7 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
         return;
       }
 
-      const allianceIds = memberships.map((m) => m.alliance_id);
+      const allianceIds = memberships.map((membership) => membership.alliance_id);
 
       // Fetch full alliance data
       const { data: allianceData, error: allianceError } = await supabase
@@ -110,13 +112,18 @@ export function useAlliances(groupId: string | null): UseAlliancesReturn {
 
       if (allianceError) throw allianceError;
 
-      const transformed = (allianceData || []).map((a) => ({
-        ...a,
-        members: (a.alliance_members || []).map((m: Record<string, unknown>) => ({
-          ...m,
-          clan: m.clans,
-        })),
-      })) as AllianceWithMembers[];
+      const alliancesById = new Map((allianceData || []).map((alliance) => [alliance.id, alliance]));
+      const transformed = allianceIds.flatMap((allianceId) => {
+        const alliance = alliancesById.get(allianceId);
+        if (!alliance) return [];
+        return [{
+          ...alliance,
+          members: (alliance.alliance_members || []).map((member: Record<string, unknown>) => ({
+            ...member,
+            clan: member.clans,
+          })),
+        }];
+      }) as AllianceWithMembers[];
 
       setAlliances(transformed);
     } catch (err) {

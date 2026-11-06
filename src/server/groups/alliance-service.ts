@@ -83,7 +83,7 @@ export async function readStandaloneAlliances(userId: string, groupIdInput: stri
           },
         },
       },
-      orderBy: { created_at: 'asc' },
+      orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
     });
     return {
       alliances: memberships.map(({ alliances: alliance }) => {
