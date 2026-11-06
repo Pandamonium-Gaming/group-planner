@@ -166,7 +166,8 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
           )
         `)
         .eq('loot_system_id', systemData.id)
-        .order('current_points', { ascending: false });
+        .order('current_points', { ascending: false })
+        .order('character_id', { ascending: true });
 
       if (pointsError) throw pointsError;
 
@@ -215,6 +216,7 @@ export function useLootSystem(groupId: string | null): UseLootSystemReturn {
         `)
         .eq('loot_system_id', systemData.id)
         .order('dropped_at', { ascending: false })
+        .order('id', { ascending: true })
         .limit(50);
 
       if (historyError) throw historyError;

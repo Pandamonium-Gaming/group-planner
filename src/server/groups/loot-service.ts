@@ -219,7 +219,7 @@ export async function readStandaloneLoot(userId: string, groupIdInput: string) {
     const history = await tx.loot_history.findMany({
       where: { loot_system_id: system.id },
       include: { members: { select: { id: true, name: true } }, users: { select: { display_name: true } } },
-      orderBy: { dropped_at: 'desc' },
+      orderBy: [{ dropped_at: 'desc' }, { id: 'asc' }],
       take: 50,
     });
     return {
