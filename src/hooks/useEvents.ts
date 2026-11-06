@@ -113,7 +113,8 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
         .eq('group_id', groupId)
         .eq('game_slug', gameSlug || 'aoc')
         .gte('starts_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()) // Last 24h + future
-        .order('starts_at', { ascending: true });
+        .order('starts_at', { ascending: true })
+        .order('id', { ascending: true });
 
       if (eventsError) throw eventsError;
 
@@ -185,6 +186,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
         .eq('group_id', groupId)
         .order('is_pinned', { ascending: false })
         .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
         .limit(20);
 
       if (annError) throw annError;
