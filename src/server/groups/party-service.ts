@@ -58,7 +58,7 @@ export async function readStandaloneParties(userId: string, groupIdInput: string
     return tx.parties.findMany({
       where: { group_id: groupId },
       include: { party_roster: true },
-      orderBy: { created_at: 'desc' },
+      orderBy: [{ created_at: 'desc' }, { id: 'asc' }],
     });
   }, { isolationLevel: 'RepeatableRead' });
 }
