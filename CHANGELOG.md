@@ -165,6 +165,7 @@
 
 ### Fixed
 
+* Avoided duplicate guild-bank error alerts when merging the API-error display with the standalone loading state.
 * Kept WoW healer roles compatible with standalone event waitlists and avoided selecting standalone-only waitlist columns from the legacy Supabase event API.
 * Fixed standalone group-icon uploads being blocked by the legacy Supabase-session check; v2 now relies on the authenticated application user while v1 retains its Supabase session requirement.
 * Fixed v2 build collections using legacy group IDs and treating every named creator as the current user. Build API failures now clear stale results without remote retries, and build creation/like/copy errors stay visible in the library.
