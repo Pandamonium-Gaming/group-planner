@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { auth } from '@/auth';
 import { getDataBackend } from '@/server/data/backend';
 import { standaloneBuildRequest } from '@/server/groups/build-route';
+import { getRequestUser } from '@/server/auth/request-user';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -15,9 +15,8 @@ function getSupabaseAdmin() {
   return createClient(url, key);
 }
 
-async function resolveSessionUserId() {
-  const session = await auth();
-  return session?.user?.id || null;
+async function resolveSessionUserId(request: NextRequest) {
+  return (await getRequestUser(request))?.id ?? null;
 }
 
 async function canReadGuildBuilds(
@@ -85,7 +84,7 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const groupId = searchParams.get('group_id');
   const commentsBuildId = searchParams.get('comments_for');
-  const currentUserId = await resolveSessionUserId();
+  const currentUserId = await resolveSessionUserId(request);
 
   if (commentsBuildId) {
     const { data: build, error: buildError } = await supabaseAdmin
@@ -195,7 +194,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
   }
 
-  const currentUserId = await resolveSessionUserId();
+  const currentUserId = await resolveSessionUserId(request);
   if (!currentUserId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

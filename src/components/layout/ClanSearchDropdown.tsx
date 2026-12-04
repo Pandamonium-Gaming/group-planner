@@ -2,9 +2,8 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { Search, X, Users } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiFetch';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { getClientAuthStack } from '@/lib/authStack';
 
 interface Clan {
   id: string;
@@ -50,31 +49,17 @@ export function ClanSearchDropdown({
 
       setIsLoading(true);
       try {
-        if (getClientAuthStack() === 'v2') {
-          const response = await fetch(`/api/groups/public?q=${encodeURIComponent(query.trim())}`, { cache: 'no-store' });
-          if (!response.ok) throw new Error(`Failed to search groups (${response.status})`);
-          const payload = await response.json() as { groups?: Clan[] };
-          if (!Array.isArray(payload.groups)) throw new Error('Invalid group search response');
-
-          setResults(payload.groups.filter(
-            group => !excludeClanIds.includes(group.id) && !selectedClans.some(selected => selected.id === group.id)
-          ));
-          return;
+        const response = await apiFetch(`/api/groups/public?q=${encodeURIComponent(query.trim())}`, { cache: 'no-store' });
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({})) as { error?: string };
+          throw new Error(payload.error || `Failed to search groups (${response.status})`);
         }
+        const payload = await response.json() as { groups?: Clan[] };
+        if (!Array.isArray(payload.groups)) throw new Error('Invalid group search response');
 
-        const { data, error } = await supabase
-          .from('groups')
-          .select('id, name, slug')
-          .ilike('name', `%${query}%`)
-          .limit(10);
-
-        if (error) throw error;
-
-        // Filter out excluded clans
-        const filtered = (data || []).filter(
-          c => !excludeClanIds.includes(c.id) && !selectedClans.some(s => s.id === c.id)
-        );
-        setResults(filtered);
+        setResults(payload.groups.filter(
+          group => !excludeClanIds.includes(group.id) && !selectedClans.some(selected => selected.id === group.id)
+        ));
       } catch (err) {
         console.error('Error searching clans:', err);
         setResults([]);

@@ -37,9 +37,9 @@ it('loads and awards DKP through the signed API without using Supabase', async (
     await result.current.awardPoints({ character_id: 'character-1', amount: 10, reason: 'Raid attendance' });
   });
 
-  expect(global.fetch).toHaveBeenCalledWith('/api/group/loot?group_id=group-1', {
+  expect(global.fetch).toHaveBeenCalledWith('/api/group/loot?group_id=group-1', expect.objectContaining({
     credentials: 'include', cache: 'no-store',
-  });
+  }));
   expect(global.fetch).toHaveBeenCalledWith('/api/group/loot', expect.objectContaining({
     method: 'POST',
     body: JSON.stringify({

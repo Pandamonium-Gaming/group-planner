@@ -26,7 +26,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   global.fetch = mockFetch;
   mockFetch.mockImplementation(async (_input: string, init?: RequestInit) => {
-    if (!init?.method) return jsonResponse({ citizenships: [citizenship] });
+    if (init?.method === 'GET') return jsonResponse({ citizenships: [citizenship] });
     return jsonResponse({ success: true });
   });
 });
@@ -55,5 +55,9 @@ it('loads, groups and mutates citizenships through the signed API', async () => 
     .filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)).action);
   expect(actions).toEqual(['set_citizenship', 'remove_citizenship']);
+  expect(mockFetch).toHaveBeenCalledWith(
+    `/api/group/citizenships?group_id=${groupId}`,
+    expect.objectContaining({ method: 'GET', credentials: 'include', cache: 'no-store' })
+  );
   expect(supabase.from).not.toHaveBeenCalled();
 });

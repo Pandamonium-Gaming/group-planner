@@ -1,21 +1,31 @@
 /** @jest-environment node */
 import { NextRequest } from 'next/server';
-import { POST } from '../route';
-import { auth } from '@/auth';
+import { GET, POST } from '../route';
+import { getRequestUser } from '@/server/auth/request-user';
 import { getDataBackend } from '@/server/data/backend';
 import { getPrisma } from '@/server/data/prisma';
 
-jest.mock('@/auth', () => ({ auth: jest.fn() }));
+jest.mock('@/server/auth/request-user', () => ({ getRequestUser: jest.fn() }));
 jest.mock('@/server/data/backend', () => ({ getDataBackend: jest.fn() }));
 jest.mock('@/server/data/prisma', () => ({ getPrisma: jest.fn() }));
 
 const mockUpsert = jest.fn();
+const mockFindMany = jest.fn();
 beforeEach(() => {
   jest.clearAllMocks();
-  jest.mocked(auth).mockResolvedValue({ user: { id: 'signed-in-user' }, expires: '2099-01-01' });
+  jest.mocked(getRequestUser).mockResolvedValue({
+    id: 'signed-in-user',
+    discordId: null,
+    displayName: null,
+    discordUsername: null,
+    discordAvatar: null,
+  });
   jest.mocked(getDataBackend).mockReturnValue('postgres');
-  jest.mocked(getPrisma).mockReturnValue({ user_games: { upsert: mockUpsert } } as never);
+  jest.mocked(getPrisma).mockReturnValue({
+    user_games: { upsert: mockUpsert, findMany: mockFindMany },
+  } as never);
   mockUpsert.mockResolvedValue({});
+  mockFindMany.mockResolvedValue([{ game: 'wowforever' }]);
 });
 
 function request(body: unknown) {
@@ -25,6 +35,16 @@ function request(body: unknown) {
     body: JSON.stringify(body),
   });
 }
+
+it('lists tracked games for the authenticated account', async () => {
+  const response = await GET(new NextRequest('http://localhost/api/me/games'));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ games: ['wowforever'] });
+  expect(mockFindMany).toHaveBeenCalledWith({
+    where: { user_id: 'signed-in-user' },
+    select: { game: true },
+  });
+});
 
 it('tracks a supported game for the authenticated account idempotently', async () => {
   const response = await POST(request({ game: 'wowforever' }));
@@ -38,9 +58,15 @@ it('tracks a supported game for the authenticated account idempotently', async (
 });
 
 it('rejects anonymous users and does not trust a submitted user id', async () => {
-  jest.mocked(auth).mockResolvedValue(null);
+  jest.mocked(getRequestUser).mockResolvedValue(null);
   expect((await POST(request({ game: 'aoc' }))).status).toBe(401);
-  jest.mocked(auth).mockResolvedValue({ user: { id: 'signed-in-user' }, expires: '2099-01-01' });
+  jest.mocked(getRequestUser).mockResolvedValue({
+    id: 'signed-in-user',
+    discordId: null,
+    displayName: null,
+    discordUsername: null,
+    discordAvatar: null,
+  });
   expect((await POST(request({ user_id: 'another-user', game: 'aoc' }))).status).toBe(400);
   expect(mockUpsert).not.toHaveBeenCalled();
 });

@@ -17,7 +17,7 @@ function isGroupMember(role: string | null | undefined) {
   return isOfficer(role) || role === 'member';
 }
 
-function validateCitizenship(input: Record<string, unknown>) {
+export function validateCitizenship(input: Record<string, unknown>) {
   const keys = Object.keys(input);
   if (!keys.length || keys.some(key => !citizenshipFields.has(key))) {
     throw new MemberRequestError(400, 'Invalid citizenship fields');

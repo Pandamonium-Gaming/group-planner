@@ -137,7 +137,7 @@ export default function GroupPage({ params }: { params: Promise<{ group: string 
     
     try {
       const displayGroupName = groupSlug.charAt(0).toUpperCase() + groupSlug.slice(1).replace(/-/g, ' ');
-      await createGroup(groupSlug, displayGroupName, user.id);
+      await createGroup(groupSlug, displayGroupName);
       window.location.reload();
     } catch (err) {
       console.error('Error creating group:', err);
@@ -466,5 +466,4 @@ export default function GroupPage({ params }: { params: Promise<{ group: string 
     </div>
   );
 }
-
 

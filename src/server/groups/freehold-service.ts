@@ -24,11 +24,11 @@ async function groupPermissions(tx: Prisma.TransactionClient, userId: string, gr
   return getGroupPermissionsSnapshot(groupId, [userId], tx);
 }
 
-function canViewAll(role: string | null | undefined) {
+export function canViewAll(role: string | null | undefined) {
   return role === 'admin' || role === 'officer' || role === 'member';
 }
 
-function validateFreehold(input: Record<string, unknown>, partial: boolean) {
+export function validateFreehold(input: Record<string, unknown>, partial: boolean) {
   const keys = Object.keys(input);
   if (!keys.length || keys.some(key => !freeholdFields.has(key))) {
     throw new MemberRequestError(400, 'Invalid freehold fields');
@@ -62,7 +62,7 @@ function validateFreehold(input: Record<string, unknown>, partial: boolean) {
   return changes;
 }
 
-function validateBuilding(input: Record<string, unknown>, partial: boolean) {
+export function validateBuilding(input: Record<string, unknown>, partial: boolean) {
   const keys = Object.keys(input);
   if (!keys.length || keys.some(key => !buildingFields.has(key))) {
     throw new MemberRequestError(400, 'Invalid freehold building fields');

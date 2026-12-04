@@ -36,7 +36,7 @@ async function authorize(
   return { ...snapshot, role: snapshot.role as AuthorizedSnapshot['role'] };
 }
 
-function validateText(value: unknown, field: string, maximum: number, required = false): string | null | undefined {
+export function validateText(value: unknown, field: string, maximum: number, required = false): string | null | undefined {
   if (value === undefined && !required) return undefined;
   if (value === null && !required) return null;
   if (typeof value !== 'string' || (required && !value.trim()) || value.length > maximum || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) {
@@ -45,7 +45,7 @@ function validateText(value: unknown, field: string, maximum: number, required =
   return value.trim() || (required ? undefined : null);
 }
 
-function validateNonnegativeInteger(value: unknown, field: string, required = false) {
+export function validateNonnegativeInteger(value: unknown, field: string, required = false) {
   if (value === undefined && !required) return undefined;
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > maxInteger) {
     throw new MemberRequestError(400, `Invalid ${field}`);
@@ -53,7 +53,7 @@ function validateNonnegativeInteger(value: unknown, field: string, required = fa
   return value;
 }
 
-function validateSystemData(input: Record<string, unknown>, partial: boolean) {
+export function validateSystemData(input: Record<string, unknown>, partial: boolean) {
   const keys = Object.keys(input);
   if (!keys.length || keys.some(key => !systemFields.has(key))) throw new MemberRequestError(400, 'Invalid loot system fields');
   const changes: Record<string, unknown> = {};
@@ -81,7 +81,7 @@ function validateSystemData(input: Record<string, unknown>, partial: boolean) {
   return changes;
 }
 
-function validateLootData(input: Record<string, unknown>) {
+export function validateLootData(input: Record<string, unknown>) {
   const keys = Object.keys(input);
   if (!keys.length || keys.some(key => !lootFields.has(key))) throw new MemberRequestError(400, 'Invalid loot fields');
   if (typeof input.item_rarity !== 'string' || !rarities.has(input.item_rarity)) {

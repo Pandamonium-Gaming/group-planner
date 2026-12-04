@@ -933,7 +933,7 @@ model groups {
   group_permission_overrides                           group_permission_overrides[]
   users                                                public_users?                  @relation(fields: [created_by], references: [id], onUpdate: NoAction, map: "fk_groups_created_by")
   guest_event_rsvps                                    guest_event_rsvps[]
-  guild_banks                                          guild_banks?
+  guild_banks                                          guild_banks[]
   inactivity_alerts                                    inactivity_alerts[]
   loot_systems                                         loot_systems?
   member_activity_summary                              member_activity_summary[]
@@ -979,7 +979,8 @@ model guest_event_rsvps {
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model guild_banks {
   id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  group_id          String              @unique @db.Uuid
+  group_id          String              @db.Uuid
+  game_slug         String              @default("aoc")
   name              String?             @default("Guild Bank") @db.VarChar(100)
   description       String?
   deposit_min_role  String?             @default("member") @db.VarChar(20)
@@ -992,6 +993,7 @@ model guild_banks {
   groups            groups              @relation(fields: [group_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   resource_requests resource_requests[]
 
+  @@unique([group_id, game_slug], map: "guild_banks_group_game_key")
   @@index([group_id], map: "idx_guild_banks_group")
   @@schema("public")
 }
@@ -1152,6 +1154,7 @@ model members {
   wow_faction            String?              @db.VarChar(20)
   wow_profession_1_rank  String?              @db.VarChar(20)
   wow_profession_2_rank  String?              @db.VarChar(20)
+  wow_skills             Json                 @default("[]")
   activity_log           activity_log[]
   bank_transactions      bank_transactions[]
   caravan_escorts        caravan_escorts[]
@@ -1285,7 +1288,8 @@ model recruitment_applications {
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model resource_catalog {
   id                  String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name                String              @unique @db.VarChar(200)
+  name                String              @db.VarChar(200)
+  game_slug           String              @default("aoc")
   category            resource_category
   subcategory         String?             @db.VarChar(100)
   rarity              item_rarity?        @default(common)
@@ -1297,6 +1301,7 @@ model resource_catalog {
   bank_transactions   bank_transactions[]
   resource_requests   resource_requests[]
 
+  @@unique([game_slug, name], map: "resource_catalog_game_name_key")
   @@index([category], map: "idx_resource_catalog_category")
   @@schema("public")
 }

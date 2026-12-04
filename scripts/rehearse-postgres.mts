@@ -41,10 +41,12 @@ export function validateRehearsalTarget(targetValue: string, source: RehearsalSo
   if (!['postgres:', 'postgresql:'].includes(target.protocol)) {
     throw new Error('Expected PostgreSQL URLs');
   }
-  const database = source === 'production' ? 'group_planner_production_mirror' : 'group_planner_rehearsal';
+  const databases = source === 'production'
+    ? ['group_planner_production_mirror', 'group_planner_production_snapshot_validation']
+    : ['group_planner_rehearsal'];
   if (!['127.0.0.1', 'localhost'].includes(target.hostname)
-    || target.pathname !== `/${database}` || target.search || target.hash) {
-    throw new Error(`Target must be the loopback ${database} database without URL parameters`);
+    || !databases.some(database => target.pathname === `/${database}`) || target.search || target.hash) {
+    throw new Error(`Target must be a loopback ${databases.join(' or ')} database without URL parameters`);
   }
   return target;
 }

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { webhookHeaders } from '@/lib/webhookClient';
+import { apiFetch } from '@/lib/apiFetch';
 import { useLanguage } from '@/contexts/LanguageContext';
 
 export function SiteAdminLink() {
@@ -12,8 +12,8 @@ export function SiteAdminLink() {
     let active = true;
     async function check() {
       try {
-        const response = await fetch('/api/admin/notifications/settings', {
-          credentials: 'include', cache: 'no-store', headers: await webhookHeaders(),
+        const response = await apiFetch('/api/admin/notifications/settings', {
+          credentials: 'include', cache: 'no-store',
         });
         if (!response.ok && response.status !== 401 && response.status !== 403) {
           throw new Error('Unable to check site administrator access');

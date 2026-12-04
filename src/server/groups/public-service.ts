@@ -1,6 +1,14 @@
+import { createClient } from '@supabase/supabase-js';
 import { getPrisma } from '@/server/data/prisma';
 import { GAMES } from '@/lib/games';
 import { groupLock, MemberRequestError, memberId, memberObject } from './member-request';
+
+function getSupabaseAdmin() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error('Server missing Supabase service credentials');
+  return createClient(url, key);
+}
 
 function applicationText(value: unknown, maximum: number, required = false): string | null {
   if (value === null || value === undefined || value === '') {
@@ -40,6 +48,44 @@ function applicationPayload(value: unknown) {
     availability: applicationText(input.availability, 2000),
     message: applicationText(input.message, 10000),
   };
+}
+
+function applicationGameEnabled(gameSlug: string, configuredGames: Array<{ game_slug: string; archived: boolean | null }>) {
+  if (configuredGames.length === 0) return true;
+  const aliases = gameSlug === 'starcitizen' ? ['starcitizen', 'star-citizen'] : [gameSlug];
+  return configuredGames.some(game => aliases.includes(game.game_slug) && !game.archived);
+}
+
+export async function submitLegacyRecruitmentApplication(value: unknown) {
+  const application = applicationPayload(value);
+  const supabase = getSupabaseAdmin();
+  const { data: group, error: groupError } = await supabase.from('groups')
+    .select('id, is_public, recruitment_open')
+    .eq('id', application.groupId)
+    .maybeSingle();
+  if (groupError) throw new Error(`Failed to validate recruitment group: ${groupError.message}`);
+  if (!group) throw new MemberRequestError(404, 'Group not found');
+  if (!group.is_public) throw new MemberRequestError(403, 'Group is not public');
+  if (!group.recruitment_open) throw new MemberRequestError(409, 'Recruitment is closed');
+
+  const { data: configuredGames, error: gamesError } = await supabase.from('group_games')
+    .select('game_slug, archived')
+    .eq('group_id', application.groupId);
+  if (gamesError) throw new Error(`Failed to validate recruitment game: ${gamesError.message}`);
+  if (!configuredGames) throw new Error('Failed to load configured recruitment games');
+  if (!applicationGameEnabled(application.gameSlug, configuredGames)) {
+    throw new MemberRequestError(409, 'This game is not accepting applications');
+  }
+
+  const { groupId, gameSlug, ...fields } = application;
+  const { error: insertError } = await supabase.from('recruitment_applications').insert({
+    group_id: groupId,
+    game_slug: gameSlug,
+    user_id: null,
+    ...fields,
+  });
+  if (insertError) throw new Error(`Failed to submit recruitment application: ${insertError.message}`);
+  return { success: true };
 }
 
 export async function readStandalonePublicGroup(slug: string) {
@@ -90,13 +136,8 @@ export async function submitStandaloneRecruitmentApplication(value: unknown) {
       where: { group_id: application.groupId },
       select: { game_slug: true, archived: true },
     });
-    if (configuredGames.length) {
-      const aliases = application.gameSlug === 'starcitizen'
-        ? ['starcitizen', 'star-citizen']
-        : [application.gameSlug];
-      if (!configuredGames.some(game => aliases.includes(game.game_slug) && !game.archived)) {
-        throw new MemberRequestError(409, 'This game is not accepting applications');
-      }
+    if (!applicationGameEnabled(application.gameSlug, configuredGames)) {
+      throw new MemberRequestError(409, 'This game is not accepting applications');
     }
 
     const { groupId, gameSlug, ...fields } = application;

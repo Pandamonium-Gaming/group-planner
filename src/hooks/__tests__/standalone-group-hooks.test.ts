@@ -5,7 +5,6 @@ import { supabase } from '@/lib/supabase';
 
 jest.mock('@/lib/authStack', () => ({ getClientAuthStack: () => 'v2' }));
 jest.mock('@/lib/supabase', () => ({ supabase: { from: jest.fn() } }));
-jest.mock('@/lib/auth', () => ({ applyToGroup: jest.fn(), getGroupMembership: jest.fn() }));
 jest.mock('@/lib/discord', () => ({ sendDiscordWebhook: jest.fn() }));
 jest.mock('@/lib/subscriberShips', () => ({ syncSubscriberShips: jest.fn(), updateSubscriberTier: jest.fn() }));
 jest.mock('@/lib/character-permissions', () => ({

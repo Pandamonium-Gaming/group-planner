@@ -11,7 +11,8 @@ test('standalone character transfer is signed, previewed, stale-safe and atomic'
   if (!connectionString) throw new Error('Standalone test database is required');
   const url = new URL(connectionString);
   assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname));
-  assert.equal(url.pathname, '/group_planner_rehearsal_validation');
+  assert.ok(['/group_planner_rehearsal_validation', '/group_planner_skills_reconcile_20261201'].includes(url.pathname));
+  if (url.pathname === '/group_planner_skills_reconcile_20261201') assert.equal(url.port, '55439');
   assert.equal(url.search, '');
   assert.equal(url.hash, '');
   process.env.APP_DATABASE_URL = connectionString;
@@ -76,6 +77,33 @@ test('standalone character transfer is signed, previewed, stale-safe and atomic'
       assert.equal((await database.members.findUniqueOrThrow({ where: { id: characterId } })).name, 'Changed after preview');
       await database.group_games.update({ where: { group_id_game_slug: { group_id: groupId, game_slug: 'aoc' } }, data: { archived: false } });
       await assert.rejects(exportStandaloneCharacterTransfer(adminId, groupId, 'invalid'), MemberRequestError);
+    });
+
+    await t.test('WoW skills round-trip and omitted fields preserve existing skills', async () => {
+      const wowId = randomUUID();
+      const skills = [{ name: 'Fishing', category: 'secondary', rank: 'expert', current: 175, max: 225 }];
+      await database.group_games.create({ data: { group_id: groupId, game_slug: 'wowforever' } });
+      await database.members.create({ data: {
+        id: wowId, group_id: groupId, game_slug: 'wowforever', user_id: adminId,
+        name: 'WoW transfer', wow_race: 'Human', wow_class: 'mage', wow_main_spec: 'Fire',
+        wow_faction: 'Alliance', wow_skills: skills,
+      } });
+      const exported = await exportStandaloneCharacterTransfer(adminId, groupId, 'wowforever');
+      assert.deepEqual(exported.characters[0].data.wow_skills, skills);
+      const { wow_skills: omitted, ...olderData } = exported.characters[0].data;
+      assert.deepEqual(omitted, skills);
+      const older = validateCharacterTransfer({
+        ...exported, characters: [{ ...exported.characters[0], data: olderData }],
+      }, 'wowforever');
+      const preview = await importStandaloneCharacterTransfer(adminId, groupId, 'wowforever', older, false, null);
+      await importStandaloneCharacterTransfer(adminId, groupId, 'wowforever', older, true, preview.token);
+      assert.deepEqual((await database.members.findUniqueOrThrow({ where: { id: wowId } })).wow_skills, skills);
+      const clear = validateCharacterTransfer({
+        ...exported, characters: [{ ...exported.characters[0], data: { ...olderData, wow_skills: [] } }],
+      }, 'wowforever');
+      const clearPreview = await importStandaloneCharacterTransfer(adminId, groupId, 'wowforever', clear, false, null);
+      await importStandaloneCharacterTransfer(adminId, groupId, 'wowforever', clear, true, clearPreview.token);
+      assert.deepEqual((await database.members.findUniqueOrThrow({ where: { id: wowId } })).wow_skills, []);
     });
   } finally {
     await database.groups.deleteMany({ where: { id: groupId } });

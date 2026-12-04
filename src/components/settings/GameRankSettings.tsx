@@ -2,9 +2,8 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { Save, Plus, Trash2, ArrowUp, ArrowDown, Loader2, Check, ListOrdered } from 'lucide-react';
-import { getClientAuthStack } from '@/lib/authStack';
+import { apiFetch } from '@/lib/apiFetch';
 import { Clan } from '@/lib/types';
-import { supabase } from '@/lib/supabase';
 import { readGroupSettingsFields } from '@/lib/groupSettings';
 import {
   GameRank,
@@ -62,11 +61,9 @@ export function GameRankSettings({ groupId, gameSlug, group, onSaved }: GameRank
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canUseV2Api = getClientAuthStack() === 'v2';
-  const [settingsReady, setSettingsReady] = useState(!canUseV2Api);
+  const [settingsReady, setSettingsReady] = useState(false);
 
   useEffect(() => {
-    if (!canUseV2Api) return;
     let active = true;
     const load = async () => {
       setSettingsReady(false);
@@ -89,7 +86,7 @@ export function GameRankSettings({ groupId, gameSlug, group, onSaved }: GameRank
     };
     void load();
     return () => { active = false; };
-  }, [canUseV2Api, groupId, gameSlug, group]);
+  }, [groupId, gameSlug, group]);
 
   const moveRank = (index: number, direction: -1 | 1) => {
     const nextIndex = index + direction;
@@ -171,33 +168,20 @@ export function GameRankSettings({ groupId, gameSlug, group, onSaved }: GameRank
         [customRanksColumn]: toSavedRanks(sanitized),
       };
 
-      if (canUseV2Api) {
-        const response = await fetch('/api/group/settings', {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            action: 'update_group_fields',
-            group_id: groupId,
-            changes,
-          }),
-        });
+      const response = await apiFetch('/api/group/settings', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_group_fields',
+          group_id: groupId,
+          changes,
+        }),
+      });
 
-        if (!response.ok) {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          throw new Error(payload.details || payload.error || `Failed to save rank settings (${response.status})`);
-        }
-      } else {
-        const { error: updateError } = await supabase
-          .from('groups')
-          .update(changes)
-          .eq('id', groupId);
-
-        if (updateError) {
-          throw updateError;
-        }
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        throw new Error(payload.details || payload.error || `Failed to save rank settings (${response.status})`);
       }
 
       setSaved(true);

@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { auth } from '@/auth';
 import { MemberRequestError } from './member-request';
 import { mutateStandaloneSettings, readStandaloneSettings } from './settings-service';
+import { getRequestUser } from '@/server/auth/request-user';
 
 export async function standaloneSettingsRequest(request: NextRequest, mutate = false) {
   try {
-    const userId = (await auth())?.user?.id;
-    if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const user = await getRequestUser(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const userId = user.id;
     if (!mutate) {
       const query = request.nextUrl.searchParams;
       return NextResponse.json(await readStandaloneSettings(userId, query.get('group_id') ?? '', query.get('view'), query.get('fields')));

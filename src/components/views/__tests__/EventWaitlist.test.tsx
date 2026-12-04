@@ -40,7 +40,7 @@ beforeEach(() => {
 const expand = () => fireEvent.click(screen.getByText('Local raid'));
 
 it('counts member and guest statuses independently and renders the shared FIFO waitlist', () => {
-  const data = withEventRoster({ ...event, event_rsvps: [member('attendee', 'attending'), member('queued', 'waitlisted')],
+  const data = withEventRoster({ ...event, event_rsvps: [member('attendee', 'attending'), { ...member('queued', 'waitlisted'), role: 'bard' }],
     guest_event_rsvps: [guest, { ...guest, id: 'maybe', status: 'maybe' }] });
   expect(data.rsvp_counts).toEqual({ attending: 1, maybe: 1, declined: 0, waitlisted: 2 });
   expect(data.role_counts.tank.attending).toBe(0);
@@ -48,6 +48,7 @@ it('counts member and guest statuses independently and renders the shared FIFO w
   expand();
   const list = screen.getByRole('region', { name: 'eventWaitlist.title' });
   expect(list).toHaveTextContent('1. queued');
+  expect(list).toHaveTextContent('wowForever.eventRoles.healer');
   expect(list).toHaveTextContent('2. Local guest');
 });
 
@@ -60,6 +61,19 @@ it('allows a full event signup to join the server waitlist and reports its actua
   fireEvent.click(join);
   await waitFor(() => expect(mockToast).toHaveBeenCalledWith('success', 'eventWaitlist.joined'));
   expect(props.onRsvp).toHaveBeenCalledWith('attending', null, undefined, undefined);
+});
+
+it('allows a WoW healer signup when the event and healer role are full', async () => {
+  const healer = { ...member('attendee', 'attending'), role: 'bard' as const };
+  const data = withEventRoster({ ...event, clerics_max: 1, event_rsvps: [healer] });
+  expect(data.role_counts.cleric.attending).toBe(1);
+  render(<EventCard {...props} event={data} />);
+  expand();
+  const join = screen.getByRole('button', { name: /wowForever.eventRoles.healer/ });
+  expect(join).toBeEnabled();
+  fireEvent.click(join);
+  await waitFor(() => expect(props.onRsvp).toHaveBeenCalledWith('attending', 'cleric', undefined, undefined));
+  expect(mockToast).toHaveBeenCalledWith('success', 'eventWaitlist.joined');
 });
 
 it.each(['events_edit_any', 'events_delete_any'])('does not grant RSVP management through %s', permission => {

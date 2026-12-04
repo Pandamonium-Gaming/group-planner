@@ -199,14 +199,105 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
 
 | Slice | Status | Primary owner | Supporting owners | Evidence / notes |
 | --- | --- | --- | --- | --- |
-| PR-06A Runtime decoupling | In progress | `@api-owner` | `@auth-owner`, `@qa-owner` | Priority hooks and settings/event/member surfaces |
-| PR-06B Containerized Postgres rehearsal | In progress | `@data-owner` | `@api-owner`, `@qa-owner` | Isolated PostgreSQL 17 rehearsal restored and verified; full app runtime not yet decoupled |
+| PR-06A Runtime decoupling | In progress | `@api-owner` | `@auth-owner`, `@qa-owner` | Wave 1 target files have zero direct Supabase imports; permission, achievement, activity, citizenship, alliance, siege, freehold, caravan, guild-bank, loot, party, character transfer, subscriber resync, public recruitment/events/search, group icons, group-game configuration, FleetView/ShipsView ships, migration-banner admin status, profile reads/updates, Discord notification clients, game tracking and approved-group lookups, game-specific recruitment/ranks, and achievement sync use app APIs for both auth stacks/backends |
+| PR-06B Containerized Postgres rehearsal | In progress | `@data-owner` | `@api-owner`, `@qa-owner` | Fresh PostgreSQL 17 app+db stack applied all 11 migrations; root/auth-session returned 200 and unauthenticated profile/group/permission APIs returned 401. Dummy OAuth only; signed-session smoke remains. Existing rehearsal untouched |
 | PR-06C Data migration + naming compatibility | In progress | `@data-owner` | `@api-owner`, `@qa-owner` | 58 development tables copied via file with exact content parity; Prisma baseline replays into a fresh database |
-| PR-06D App cutover to canonical contracts | Not started | `@api-owner` | `@auth-owner`, `@data-owner`, `@qa-owner` | Read-first cutover, then writes, then stabilization |
+| PR-06D App cutover to canonical contracts | In progress | `@api-owner` | `@auth-owner`, `@data-owner`, `@qa-owner` | Wave 1 API cutover and dual-stack request identity are implemented; broader runtime, browser/OAuth, storage, realtime, worker, and operational parity remain |
 
 ### PR-06A First Work Slice (Wave 1 - Locked)
 
+#### Working-copy update (2026-11-16)
+
+* A separate local working database restored from the saved production archive
+  matched all 58 source-table digests before migration. After migration, 57
+  data tables matched with new columns excluded, and all 88 original migration
+  records remained. The current Prisma model matched and read-only identity,
+  group and membership-permission checks passed on the working copy.
+* A standalone migration now removes legacy-role function grants reintroduced
+  by later migrations; the real PostgreSQL regression suite passes 123 tests.
+* The icon dry run identified one candidate, but MinIO images could not be
+  pulled and no icon was copied. The development configuration does not contain
+  the production-source public key. Storage, operations and signed browser
+  testing remain open. No production or mirror writes, app or worker were run.
+* A separate local Garage instance now provides a private icon bucket. S3
+  operations, anonymous and bucket-management denials, and persistence across
+  restart passed. The real icon service also passed upload and retrieval using
+  disposable PostgreSQL fixtures. The one source icon was copied to the local
+  working database and Garage, with matching bytes and content type verified
+  through the app service. Repeat runs found no candidates; the pristine mirror
+  remains unchanged.
+* A local file-based backup was restored into a separate recovery database and
+  Garage bucket. All 59 public-table digests, constraints, Auth.js session
+  schema and the icon served by the application matched; the recovery bucket
+  denied anonymous reads. Only object bytes and content type were copied, not
+  all possible S3 metadata or bucket configuration. Off-site and production
+  recovery remain open.
+* Standalone admin delivery now requires an explicit opt-in as well as a cron
+  secret; interactive standalone webhooks require a separate opt-in and fail
+  explicitly while disabled. The maintenance jobs remain disabled by default.
+  Route and worker checks use stubbed delivery; review copied destinations
+  before enabling either delivery path.
+* No database realtime subscriptions were found in current code or the
+  committed baseline. Hooks expose refresh paths but cross-session automatic
+  updates are not guaranteed and need browser verification.
+
 #### Full-exit rehearsal update (2026-11-03)
+
+Production snapshot rehearsal (2026-12-01):
+
+* Exported a single read-only, repeatable-read production snapshot and restored
+  it to a new isolated local database after disconnecting from production.
+  All 58 public tables matched by row count and content digest; constraints
+  were validated. The existing production mirror was not changed.
+* Independently restored the saved archive into a second local database and
+  verified the same 58 table digests and constraints. The snapshot excludes
+  Supabase login tables and omits the documented external auth-user foreign key.
+* Copied the snapshot's one icon to local Garage using a separate working
+  database. Object read-back, application service bytes, repeat import and
+  anonymous-access denial passed. Storage was exported after the database
+  snapshot, so this is not an atomic database-and-storage backup.
+* The read-only application parity check passed for 23 profiles and one group.
+  Permission-service parity remains unverified against this snapshot because
+  it predates the standalone event permission columns. Signed browser/OAuth,
+  operational rehearsals and a production cutover remain open.
+* Baseline-adoption preflight found that the current production snapshot is
+  newer than this standalone branch: it includes game-scoped guild banks and
+  WoW character skills absent from the branch's Prisma model. Twelve characters
+  have saved skills. The snapshot already has later SQL objects that the
+  standalone migrations would attempt to create or replace. No baseline was
+  marked applied and no migrations were run on the new working clone; reconcile
+  the newer production features and migration history before browser testing.
+* On this Windows host, `.backups` inherits broader local permissions; Unix
+  file modes do not restrict its Windows ACL. The user chose to leave those
+  permissions unchanged. Protect the backup location before use on a shared
+  machine.
+
+Runtime decoupling update (2026-11-15):
+
+* Legacy browser authentication is lazy-loaded only for v1 operations. Removed
+  unused direct-database auth helpers; public-events discovery now uses a server
+  repository and never initializes the legacy client on PostgreSQL.
+* Standalone Docker builds explicitly compile the browser auth selector as v2.
+  The image build passed, and its emitted browser code was inspected to confirm
+  the baked v2 selector. No application server was started.
+* A new runtime-isolation gate covers 27 protected route operations with
+  Supabase initialization configured to throw and all Supabase credentials
+  absent. Every request returns 401 without remote or database access.
+* Focused runtime regressions passed 84 tests across nine suites; the additional
+  standalone API/hook batch passed 134 tests across 33 suites. These overlap
+  and must not be reported as a combined unique-test total.
+* Full ESLint, the production build and the full repository TypeScript check
+  pass. All 89 previous test-file diagnostics were resolved without suppressing
+  checks. The complete Jest run passes 151 suites and 877 tests in bounded
+  batches; loot/bank ordering checks now run at the API layer.
+* All 122 standalone checks pass with no skips, including real PostgreSQL
+  service and migration tests in the disposable local
+  `group_planner_rehearsal_validation` database, with outbound delivery stubbed.
+  The expanded runner includes previously omitted migration, OAuth issuer and
+  subscriber-parser checks. The icon migration skips already migrated relative
+  URLs so partial copies can resume.
+* Signed browser/OAuth, working-copy data/storage and operational rehearsals
+  remain open. No app server, scheduler or production cutover was started.
 
 * User confirmed the full Supabase exit, starting with local Docker Compose.
 * Production authentication must not switch without a separate user approval.
@@ -242,18 +333,77 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   database rollback and cascading deletion. The v2 library has no remote retry.
   Trials can create private/public builds and private copies, but cannot publish
   or browse other users' group-only builds.
-* Siege event and roster reads, signups, withdrawals and status updates now use
-  signed PostgreSQL APIs. Group scope, effective permissions and signup
-  character ownership are enforced server-side.
+* Wave 1 now routes event, membership, character, build, homepage and settings
+  runtime calls through app APIs. V1 requests use validated Supabase bearer
+  tokens; v2 requests use Auth.js sessions, with no cross-stack identity
+  fallback. The ten Wave 1 target files have no direct `@/lib/supabase`
+  imports.
+* Permission reads now use the effective snapshot API for both auth stacks.
+  The permissions endpoint uses the configured identity bridge and resolves
+  linked legacy accounts only while the Supabase data backend is active.
+  Focused hook and route coverage passes (50 tests across three suites).
+* Achievement reads and progress updates now use the shared API client in
+  both auth stacks. The endpoint supports legacy Supabase data and standalone
+  PostgreSQL, validates group roles server-side, and resolves linked legacy
+  account IDs for Auth.js identities when needed.
+* Activity summaries, activity logging, and inactivity-alert acknowledgements
+  now use the shared API client in both auth stacks. Legacy API reads restrict
+  regular members to their own summaries; only Officers/Admins can view alerts
+  or acknowledge them.
+* Node-citizenship reads and mutations now use the shared API client in both
+  auth stacks. Both backends enforce group membership, and mutations verify
+  character ownership or Officer/Admin authority.
+* Alliance reads and mutations now use the shared API client in both auth
+  stacks, with server-side linked-identity, membership, leadership, and invite
+  checks. Siege event and roster operations also use the API for both data
+  backends; effective siege permissions and same-group character ownership are
+  checked server-side.
+* Freehold/building and caravan/escort/waypoint reads and mutations now use the
+  shared API client in both auth stacks. Legacy API handlers enforce group
+  membership, owner/creator and Officer/Admin management rights, and linked
+  character ownership.
+* Previous full validation passed all 148 Jest suites (969 tests) in bounded
+  batches; the latest alliance, siege, freehold, and caravan slices also pass
+  focused tests, lint and production build. Freehold/caravan coverage is 18
+  tests across ten suites. The one-command full Jest run exceeds Node's default
+  heap. `npx tsc --noEmit --pretty false` previously reported 186 diagnostics
+  across 31 test files and none in runtime app/server files. The build also
+  logs the existing missing `common.home` translation used by
+  `src/app/events/page.tsx`.
+* The isolated app+db Compose smoke used PostgreSQL 17 on configurable loopback
+  port 55440 with dummy OAuth values and a fresh local database. All 11 Prisma
+  migrations applied; `/` and `/api/auth/session` returned 200, while
+  unauthenticated profile, group-list and permissions requests returned 401.
+  Signed OAuth was not tested. The already-running PostgreSQL 17 rehearsal on
+  port 55439 and its databases were left untouched; no production database
+  writes occurred.
+* Siege event and roster reads, signups, withdrawals and status updates use
+  authenticated APIs for both data backends. Group scope, effective
+  permissions, creator ownership and signup character ownership are enforced
+  server-side.
 * Activity summaries, activity logging and inactivity-alert acknowledgement now
   use signed PostgreSQL APIs. Members can read their own summary; Admins and
   Officers can read group activity and manage scoped alerts.
-* Freehold and building reads/mutations now use signed PostgreSQL APIs. Owners
-  and group Officers/Admins can manage records; mutations validate group and
-  owner-character scope.
-* Caravan event, escort and waypoint reads/mutations now use signed PostgreSQL
-  APIs. Group membership, creator/Officer management and escort character
-  ownership are validated server-side.
+* Freehold and building reads/mutations use authenticated APIs for both data
+  backends. Owners and group Officers/Admins can manage records; mutations
+  validate group and owner-character scope.
+* Caravan event, escort and waypoint reads/mutations use authenticated APIs
+  for both data backends. Group membership, creator/Officer management and
+  escort character ownership are validated server-side.
+* Guild-bank reads and mutations and loot/DKP operations now use authenticated
+  APIs for both data backends. Effective group permissions, configured bank
+  minimum roles, and group-scoped character/siege checks are enforced
+  server-side. PostgreSQL retains transactional balance, audit and bulk-award
+  guarantees; the legacy Supabase path is mediated by these APIs.
+* Party reads, creation, updates, deletion and roster changes now use the
+  authenticated API for both data backends. Effective permissions, creator
+  ownership and group-scoped character checks are enforced server-side.
+* Character transfer export/import and Star Citizen subscriber-ship resync now
+  use the shared authenticated API client for both auth stacks; v1 requests
+  obtain their bearer token through `apiFetch`, and imports retain the
+  administrator, archive, preview-token and explicit-confirmation checks.
+  The combined party and character-focused validation passed 37 tests across
+  11 suites.
 * Node citizenship reads and owner/Officer mutations now use signed PostgreSQL
   APIs. Character/group scope, node types and stages are validated server-side.
 * Alliance creation, settings, invitations, membership responses, permissions
@@ -268,6 +418,13 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   standalone migration checksums. Standalone deletion uses the signed actor,
   archive/name confirmation and last-game protection. Local tests cover scope,
   rollback, retained untagged applications, single audit creation and races.
+* Group-game reads, additions, archive changes and confirmed permanent deletion,
+  FleetView and ShipsView ship overview/removal operations, and migration-banner
+  admin checks now use the shared authenticated API client for both auth stacks.
+  Group-game reads surface API failures instead of silently appearing
+  unconfigured; both ship views validate overview data and display request
+  failures without direct Supabase access. Migration status is admin-gated on
+  both data backends.
 * Recruitment, Discord and game-rank settings now use standalone PostgreSQL with
   field-level effective permissions. Role managers can configure ranks but
   cannot access webhooks without general settings permission. Application reviews
@@ -313,6 +470,13 @@ This repository deploys dev builds from `develop` to Vercel automatically. Use t
   effective permission checks and same-group character validation. Local tests
   cover ownership, explicit permission denials, invalid role requirements and
   roster operations.
+* Rehearsed group-icon transfer from the read-only production Supabase Storage
+  source using one legacy reference in the local production-mirror snapshot.
+  A separate disposable database and local Garage received the 210,237-byte
+  PNG; S3 and the application icon service returned matching bytes and content
+  type. Repeat import confirmed idempotent resume, and anonymous object-store
+  access returned HTTP 403. No production or mirror writes were issued; this
+  single-object rehearsal is not a cutover migration.
 * Prisma baseline migrations recreate application structures and isolated
   `authjs` session tables from scratch. Existing SQL policies, functions and
   triggers are retained explicitly rather than lost through ORM schema generation.

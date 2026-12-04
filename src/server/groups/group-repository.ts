@@ -1,4 +1,19 @@
 import { getPrisma } from '@/server/data/prisma';
+import { getDataBackend } from '@/server/data/backend';
+
+export async function findPublicEventsGroupBySlug(slug: string) {
+  if (getDataBackend() === 'postgres') {
+    return getPrisma().groups.findUnique({
+      where: { slug },
+      select: { id: true, name: true, slug: true },
+    });
+  }
+  const { supabase } = await import('@/lib/supabase');
+  const { data, error } = await supabase.from('groups')
+    .select('id, name, slug').eq('slug', slug).maybeSingle();
+  if (error) throw new Error(`Failed to load public events group: ${error.message}`);
+  return data;
+}
 
 const standaloneGroupLookupSelect = {
   id: true, slug: true, name: true, created_at: true, created_by: true, game: true,
@@ -46,13 +61,14 @@ export async function listStandaloneUserGroups(userId: string) {
     select: {
       role: true,
       is_creator: true,
-      groups: { select: { id: true, slug: true, name: true, group_icon_url: true } },
+      groups: { select: { id: true, slug: true, name: true, game: true, group_icon_url: true } },
     },
   });
   return memberships.flatMap(({ role, is_creator, groups }) => groups ? [{
     id: groups.id,
     slug: groups.slug,
     name: groups.name,
+    game: groups.game,
     role,
     isCreator: is_creator ?? false,
     group_icon_url: groups.group_icon_url,

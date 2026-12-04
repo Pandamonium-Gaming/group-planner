@@ -137,6 +137,16 @@
     "failed": "La transferencia de personajes ha fallado.",
     "tooLarge": "Elige un archivo JSON de menos de 2 MB."
   },
+  "classOverview": {
+    "title": "Clases",
+    "description": "Consulta la distribución de clases de tu grupo y encuentra personajes de cada clase.",
+    "archetypes": "Agrupados por arquetipo principal, con las clases combinadas de cada personaje.",
+    "covered": "{{covered}} / {{total}} clases representadas",
+    "characters": "{{count}} personajes",
+    "share": "{{count}} ({{percent}})",
+    "noCoverage": "No hay personajes de esta clase en el filtro actual.",
+    "unsupported": "Este juego no registra clases."
+  },
   "professionOverview": {
     "title": "Profesiones",
     "description": "Encuentra de un vistazo a los artesanos y recolectores de tu grupo.",
@@ -226,6 +236,8 @@
     "more": "Más"
   },
   "auth": {
+    "sessionUnavailable": "No se ha podido verificar tu sesión",
+    "sessionUnavailableDescription": "No hemos podido comprobar tu sesión guardada. Vuelve a intentar la conexión antes de iniciar sesión de nuevo.",
     "signInWithDiscord": "Iniciar sesión con Discord",
     "signingIn": "Iniciando sesión...",
     "signInDescription": "Inicia sesión con tu cuenta de Discord para gestionar la matriz de profesiones de tu grupo, crear eventos y organizar grupos.",
@@ -288,6 +300,7 @@
     "allGamesEnabled": "Todos los juegos disponibles ya están habilitados."
   },
   "character": {
+    "guildRank": "Rango de hermandad",
     "owner": "Propietario",
     "ownerUnknown": "Propietario no disponible",
     "unclaimed": "Sin propietario",
@@ -312,7 +325,39 @@
     "novice": "Novato",
     "linkToMain": "Vincular al Personaje Principal"
   },
+  "wowSkills": {
+    "title": "Habilidades",
+    "secondaryTitle": "Profesiones secundarias",
+    "otherTitle": "Otras habilidades",
+    "help": "Selecciona las habilidades que quieres registrar. No ocupan espacios de profesiones principales. Registra el rango aprendido por separado y deja en blanco los valores desconocidos.",
+    "otherHelp": "Añade habilidades de clase, armas, defensa o equitación con sus nombres del juego. No se presuponen restricciones de clase ni rangos.",
+    "cooking": "Cocina",
+    "firstAid": "Primeros auxilios",
+    "fishing": "Pesca",
+    "rank": "Rango aprendido",
+    "current": "Habilidad actual",
+    "max": "Habilidad máxima",
+    "progress": "Habilidad actual / máxima",
+    "unknown": "?",
+    "name": "Nombre de la habilidad",
+    "category": "Categoría de la habilidad",
+    "entry": "Habilidad {number}",
+    "add": "Añadir otra habilidad",
+    "remove": "Eliminar habilidad",
+    "noneRecorded": "No hay habilidades registradas.",
+    "invalid": "Revisa los nombres, categorías y rangos. Los nombres deben ser únicos y no pueden ser profesiones principales. Los valores deben ser enteros no negativos y la habilidad actual no puede superar el máximo.",
+    "categories": {
+      "secondary": "Profesión secundaria",
+      "class": "Habilidad de clase",
+      "weapon": "Habilidad de armas",
+      "defence": "Habilidad de defensa",
+      "riding": "Equitación"
+    }
+  },
   "wowForever": {
+    "eventRoles": {
+      "healer": "Sanador"
+    },
     "invalidEventType": "Elige un tipo de evento disponible para este juego.",
     "legacyEventType": "Este evento usa un tipo antiguo. Se conserva a menos que elijas otro tipo.",
     "eventTypes": {
@@ -813,6 +858,12 @@
   "bank": {
     "title": "Banco del Grupo",
     "gold": "Oro",
+    "goldShort": "o",
+    "silver": "Plata",
+    "silverShort": "p",
+    "copper": "Cobre",
+    "copperShort": "c",
+    "errorInsufficientGold": "Dinero insuficiente en el banco",
     "inventory": "Inventario",
     "transactions": "Transacciones",
     "requests": "Solicitudes",

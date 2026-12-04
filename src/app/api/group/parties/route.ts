@@ -1,13 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { getDataBackend } from '@/server/data/backend';
+import { NextRequest } from 'next/server';
 import { standalonePartyRequest } from '@/server/groups/party-route';
 
 export async function GET(request: NextRequest) {
-  if (getDataBackend() === 'postgres') return standalonePartyRequest(request);
-  return NextResponse.json({ error: 'Party API is unavailable for this backend' }, { status: 501 });
+  return standalonePartyRequest(request);
 }
 
 export async function POST(request: NextRequest) {
-  if (getDataBackend() === 'postgres') return standalonePartyRequest(request, true);
-  return NextResponse.json({ error: 'Party API is unavailable for this backend' }, { status: 501 });
+  return standalonePartyRequest(request, true);
 }

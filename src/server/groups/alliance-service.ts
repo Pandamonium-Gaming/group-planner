@@ -17,7 +17,7 @@ async function groupSnapshot(tx: PrismaTypes.TransactionClient, userId: string, 
   return getGroupPermissionsSnapshot(groupId, [userId], tx);
 }
 
-function validateAlliance(input: Record<string, unknown>, partial: boolean) {
+export function validateAlliance(input: Record<string, unknown>, partial: boolean) {
   const keys = Object.keys(input);
   if (!keys.length || keys.some(key => !allianceFields.has(key))) {
     throw new MemberRequestError(400, 'Invalid alliance fields');

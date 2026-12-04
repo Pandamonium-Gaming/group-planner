@@ -1,11 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { ClanAchievementWithDefinition } from '@/lib/types';
-import { supabase } from '@/lib/supabase';
-import { getClientAuthStack } from '@/lib/authStack';
+import { apiFetch } from '@/lib/apiFetch';
 
 interface AchievementAdminPanelProps {
   achievements: ClanAchievementWithDefinition[];
@@ -24,19 +23,10 @@ export function AchievementAdminPanel({
   const handleSync = async () => {
     setSyncing(true);
     try {
-      const authStack = getClientAuthStack();
-      const headers: HeadersInit = { 'Content-Type': 'application/json' };
-      if (authStack !== 'v2') {
-        const { data: { session }, error } = await supabase.auth.getSession();
-        if (error) throw error;
-        if (!session) throw new Error('Not authenticated');
-        headers.Authorization = `Bearer ${session.access_token}`;
-      }
-
-      const response = await fetch('/api/group/achievements/sync', {
+      const response = await apiFetch('/api/group/achievements/sync', {
         method: 'POST',
         credentials: 'include',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'sync', group_id: groupId, clanId: groupId }),
       });
 

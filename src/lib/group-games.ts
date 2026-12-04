@@ -1,6 +1,4 @@
-import { supabase } from '@/lib/supabase';
-import { getClientAuthStack } from '@/lib/authStack';
-import { webhookHeaders } from '@/lib/webhookClient';
+import { apiFetch } from '@/lib/apiFetch';
 
 export interface GroupGameInfo {
   game_slug: string;
@@ -8,14 +6,15 @@ export interface GroupGameInfo {
 }
 
 async function fetchGroupGamesViaApi(groupId: string): Promise<GroupGameInfo[]> {
-  const response = await fetch(`/api/group/games?group_id=${encodeURIComponent(groupId)}`, {
+  const response = await apiFetch(`/api/group/games?group_id=${encodeURIComponent(groupId)}`, {
     method: 'GET',
     credentials: 'include',
     cache: 'no-store',
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to fetch group games via API (${response.status})`);
+    const payload = await response.json().catch(() => ({})) as { error?: string };
+    throw new Error(payload.error || `Failed to fetch group games (${response.status})`);
   }
 
   const payload = (await response.json()) as { games?: GroupGameInfo[] };
@@ -27,11 +26,14 @@ async function fetchGroupGamesViaApi(groupId: string): Promise<GroupGameInfo[]> 
 }
 
 async function updateGroupGameViaApi(groupId: string, gameSlug: string, method: 'POST' | 'DELETE' | 'PATCH', archived?: boolean) {
-  const response = await fetch('/api/group/games', {
+  const response = await apiFetch('/api/group/games', {
     method, credentials: 'include', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ groupId, gameSlug, ...(archived === undefined ? {} : { archived }) }),
   });
-  if (!response.ok) throw new Error(`Failed to update group game (${response.status})`);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({})) as { error?: string };
+    throw new Error(payload.error || `Failed to update group game (${response.status})`);
+  }
   return true;
 }
 
@@ -40,53 +42,15 @@ async function updateGroupGameViaApi(groupId: string, gameSlug: string, method: 
  * Returns all available games if none have been explicitly configured
  */
 export async function getGroupGames(groupId: string, includeArchived = false): Promise<string[]> {
-  if (getClientAuthStack() === 'v2') {
-    const games = await fetchGroupGamesViaApi(groupId);
-    return games.filter(game => includeArchived || !game.archived).map(game => game.game_slug);
-  }
-  try {
-    let query = supabase
-      .from('group_games')
-      .select('game_slug')
-      .eq('group_id', groupId);
-    
-    // Exclude archived games unless explicitly requested
-    if (!includeArchived) {
-      query = query.eq('archived', false);
-    }
-    
-    const { data, error } = await query.order('created_at');
-
-    if (error) throw error;
-    
-    // If games are configured, return them; otherwise return empty array
-    // (The calling code will handle showing all games if array is empty)
-    return data?.map(row => row.game_slug) || [];
-  } catch (err) {
-    console.error('Error fetching group games:', err);
-    return []; // Return empty array, let caller decide default behavior
-  }
+  const games = await fetchGroupGamesViaApi(groupId);
+  return games.filter(game => includeArchived || !game.archived).map(game => game.game_slug);
 }
 
 /**
  * Get all games with their archived status for a group
  */
 export async function getGroupGamesWithStatus(groupId: string): Promise<GroupGameInfo[]> {
-  if (getClientAuthStack() === 'v2') return fetchGroupGamesViaApi(groupId);
-  try {
-    const { data, error } = await supabase
-      .from('group_games')
-      .select('game_slug, archived')
-      .eq('group_id', groupId)
-      .order('created_at');
-
-    if (error) throw error;
-    
-    return data || [];
-  } catch (err) {
-    console.error('Error fetching group games with status:', err);
-    return [];
-  }
+  return fetchGroupGamesViaApi(groupId);
 }
 
 /**
@@ -94,13 +58,7 @@ export async function getGroupGamesWithStatus(groupId: string): Promise<GroupGam
  */
 export async function addGameToGroup(groupId: string, gameSlug: string): Promise<boolean> {
   try {
-    if (getClientAuthStack() === 'v2') return await updateGroupGameViaApi(groupId, gameSlug, 'POST');
-    const { error } = await supabase
-      .from('group_games')
-      .insert([{ group_id: groupId, game_slug: gameSlug }]);
-
-    if (error) throw error;
-    return true;
+    return await updateGroupGameViaApi(groupId, gameSlug, 'POST');
   } catch (err) {
     console.error('Error adding game to group:', err);
     return false;
@@ -116,12 +74,10 @@ export async function deleteGameForGroup(
   confirmName: string,
 ): Promise<{ ok: true } | { ok: false; code: string | null }> {
   try {
-    // Cookies authenticate the v2 stack; webhookHeaders() adds the v1 Supabase bearer token.
-    const headers = { ...(await webhookHeaders()), 'Content-Type': 'application/json' };
-    const response = await fetch('/api/group/games', {
+    const response = await apiFetch('/api/group/games', {
       method: 'DELETE',
       credentials: 'include',
-      headers,
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ groupId, gameSlug, confirmName }),
     });
     if (response.ok) return { ok: true };
@@ -145,15 +101,7 @@ export async function deleteGameForGroup(
  */
 export async function archiveGameForGroup(groupId: string, gameSlug: string): Promise<boolean> {
   try {
-    if (getClientAuthStack() === 'v2') return await updateGroupGameViaApi(groupId, gameSlug, 'PATCH', true);
-    const { error } = await supabase
-      .from('group_games')
-      .update({ archived: true })
-      .eq('group_id', groupId)
-      .eq('game_slug', gameSlug);
-
-    if (error) throw error;
-    return true;
+    return await updateGroupGameViaApi(groupId, gameSlug, 'PATCH', true);
   } catch (err) {
     console.error('Error archiving game for group:', err);
     return false;
@@ -165,15 +113,7 @@ export async function archiveGameForGroup(groupId: string, gameSlug: string): Pr
  */
 export async function unarchiveGameForGroup(groupId: string, gameSlug: string): Promise<boolean> {
   try {
-    if (getClientAuthStack() === 'v2') return await updateGroupGameViaApi(groupId, gameSlug, 'PATCH', false);
-    const { error } = await supabase
-      .from('group_games')
-      .update({ archived: false })
-      .eq('group_id', groupId)
-      .eq('game_slug', gameSlug);
-
-    if (error) throw error;
-    return true;
+    return await updateGroupGameViaApi(groupId, gameSlug, 'PATCH', false);
   } catch (err) {
     console.error('Error unarchiving game for group:', err);
     return false;
@@ -184,22 +124,6 @@ export async function unarchiveGameForGroup(groupId: string, gameSlug: string): 
  * Check if a game is archived for a group
  */
 export async function isGameArchived(groupId: string, gameSlug: string): Promise<boolean> {
-  if (getClientAuthStack() === 'v2') {
-    const games = await fetchGroupGamesViaApi(groupId);
-    return games.find(game => game.game_slug === gameSlug)?.archived ?? false;
-  }
-  try {
-    const { data, error } = await supabase
-      .from('group_games')
-      .select('archived')
-      .eq('group_id', groupId)
-      .eq('game_slug', gameSlug)
-      .maybeSingle();
-
-    if (error) throw error;
-    return data?.archived || false;
-  } catch (err) {
-    console.error('Error checking if game is archived:', err);
-    return false;
-  }
+  const games = await fetchGroupGamesViaApi(groupId);
+  return games.find(game => game.game_slug === gameSlug)?.archived ?? false;
 }

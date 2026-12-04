@@ -1,34 +1,22 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { useFreeholds } from '../useFreeholds';
-import { supabase } from '@/lib/supabase';
 
 jest.mock('@/lib/authStack', () => ({ getClientAuthStack: () => 'v1' }));
-jest.mock('@/lib/supabase', () => ({ supabase: { from: jest.fn(), auth: { getUser: jest.fn() } } }));
+jest.mock('@/lib/auth', () => ({ getSession: jest.fn().mockResolvedValue({ access_token: 'access-token' }) }));
 
-const mockSupabase = jest.mocked(supabase);
-
-it('orders the legacy freehold list by name and then ID', async () => {
-  const query = {
-    select: jest.fn(),
-    eq: jest.fn(),
-    order: jest.fn(),
-    then: (resolve: (result: { data: unknown[]; error: null }) => unknown) =>
-      resolve({ data: [], error: null }),
-  };
-  const orderCalls: Array<[string, { ascending?: boolean }]> = [];
-  query.select.mockReturnValue(query);
-  query.eq.mockReturnValue(query);
-  query.order.mockImplementation((column: string, options: { ascending?: boolean }) => {
-    orderCalls.push([column, options]);
-    return query;
+it('uses the authenticated API for v1 freehold reads', async () => {
+  const fetchMock = jest.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ freeholds: [], myFreeholdId: null }),
   });
-  mockSupabase.from.mockReturnValue(query as never);
+  global.fetch = fetchMock;
 
   const { result } = renderHook(() => useFreeholds('group-one'));
   await waitFor(() => expect(result.current.loading).toBe(false));
 
-  expect(orderCalls).toEqual([
-    ['name', { ascending: true }],
-    ['id', { ascending: true }],
-  ]);
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/group/freeholds?group_id=group-one',
+    expect.objectContaining({ credentials: 'include' }),
+  );
+  expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Authorization')).toBe('Bearer access-token');
 });

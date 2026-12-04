@@ -1,22 +1,18 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useLanguage } from '@/contexts/LanguageContext';
 import { useToast } from '@/contexts/ToastContext';
-import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiFetch';
 import {
   EventWithRsvps,
   Event,
   EventRsvp,
   GuestEventRsvp,
   withEventRoster,
-  PUBLIC_EVENT_RSVP_SELECT,
-  EVENT_GUEST_RSVP_SELECT,
 } from '@/lib/events';
 import { EventCard } from '@/components/views/EventCard';
 import { Calendar, ChevronLeft, Users } from 'lucide-react';
-import { getClientAuthStack } from '@/lib/authStack';
 
 interface PublicClanEventsViewProps {
   groupId: string;
@@ -25,7 +21,6 @@ interface PublicClanEventsViewProps {
 }
 
 export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicClanEventsViewProps) {
-  const { t } = useLanguage();
   const { error: showError } = useToast();
   const [events, setEvents] = useState<EventWithRsvps[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,78 +28,16 @@ export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicCl
   const fetchPublicEvents = async () => {
     try {
       setLoading(true);
-      if (getClientAuthStack() === 'v2') {
-        const response = await fetch(`/api/events/public?group_id=${encodeURIComponent(groupId)}`, { cache: 'no-store' });
-        if (!response.ok) throw new Error(`Failed to load public events (${response.status})`);
-        const payload = await response.json() as { events?: (Event & { event_rsvps?: EventRsvp[]; guest_event_rsvps?: GuestEventRsvp[] })[] };
-        if (!Array.isArray(payload.events)) throw new Error('Invalid public event response');
-        setEvents(payload.events.map(event => withEventRoster(event)));
-        return;
+      const response = await apiFetch(`/api/events/public?group_id=${encodeURIComponent(groupId)}`, { cache: 'no-store' });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(payload.error || `Failed to load public events (${response.status})`);
       }
-      const { data, error } = await supabase
-        .from('events')
-        .select(
-          `
-          *,
-          event_rsvps(${PUBLIC_EVENT_RSVP_SELECT}),
-          guest_event_rsvps(${EVENT_GUEST_RSVP_SELECT})
-        `
-        )
-        .eq('group_id', groupId)
-        .eq('is_public', true)
-        .order('starts_at', { ascending: true });
-
-      if (error) throw error;
-
-      // Compute rsvp_counts and role_counts for each event
-      const eventsWithCounts = (data || []).map(event => {
-        const rsvps = event.event_rsvps || [];
-        const guestRsvps = event.guest_event_rsvps || [];
-        return {
-          ...event,
-          rsvps,
-          guest_rsvps: guestRsvps,
-          rsvp_counts: {
-            attending: rsvps.filter((r: any) => r.status === 'attending').length,
-            maybe: rsvps.filter((r: any) => r.status === 'maybe').length,
-            declined: rsvps.filter((r: any) => r.status === 'declined').length,
-          },
-          role_counts: {
-            tank: {
-              attending: (rsvps.filter((r: any) => r.role === 'tank' && r.status === 'attending').length +
-                guestRsvps.filter((g: any) => g.role === 'tank' && g.status === 'attending').length),
-              maybe: (rsvps.filter((r: any) => r.role === 'tank' && r.status === 'maybe').length +
-                guestRsvps.filter((g: any) => g.role === 'tank' && g.status === 'maybe').length),
-            },
-            cleric: {
-              attending: (rsvps.filter((r: any) => r.role === 'cleric' && r.status === 'attending').length +
-                guestRsvps.filter((g: any) => g.role === 'cleric' && g.status === 'attending').length),
-              maybe: (rsvps.filter((r: any) => r.role === 'cleric' && r.status === 'maybe').length +
-                guestRsvps.filter((g: any) => g.role === 'cleric' && g.status === 'maybe').length),
-            },
-            bard: {
-              attending: (rsvps.filter((r: any) => r.role === 'bard' && r.status === 'attending').length +
-                guestRsvps.filter((g: any) => g.role === 'bard' && g.status === 'attending').length),
-              maybe: (rsvps.filter((r: any) => r.role === 'bard' && r.status === 'maybe').length +
-                guestRsvps.filter((g: any) => g.role === 'bard' && g.status === 'maybe').length),
-            },
-            ranged_dps: {
-              attending: (rsvps.filter((r: any) => r.role === 'ranged_dps' && r.status === 'attending').length +
-                guestRsvps.filter((g: any) => g.role === 'ranged_dps' && g.status === 'attending').length),
-              maybe: (rsvps.filter((r: any) => r.role === 'ranged_dps' && r.status === 'maybe').length +
-                guestRsvps.filter((g: any) => g.role === 'ranged_dps' && g.status === 'maybe').length),
-            },
-            melee_dps: {
-              attending: (rsvps.filter((r: any) => r.role === 'melee_dps' && r.status === 'attending').length +
-                guestRsvps.filter((g: any) => g.role === 'melee_dps' && g.status === 'attending').length),
-              maybe: (rsvps.filter((r: any) => r.role === 'melee_dps' && r.status === 'maybe').length +
-                guestRsvps.filter((g: any) => g.role === 'melee_dps' && g.status === 'maybe').length),
-            },
-          }
-        };
-      });
-
-      setEvents(eventsWithCounts);
+      const payload = await response.json() as {
+        events?: (Event & { event_rsvps?: EventRsvp[]; guest_event_rsvps?: GuestEventRsvp[] })[];
+      };
+      if (!Array.isArray(payload.events)) throw new Error('Invalid public event response');
+      setEvents(payload.events.map(event => withEventRoster(event)));
     } catch (err) {
       console.error('Error fetching public events:', err);
       setEvents([]);

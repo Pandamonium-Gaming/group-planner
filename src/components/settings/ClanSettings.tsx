@@ -5,11 +5,10 @@ import { GAME_DISCORD_COLUMNS, GameId } from '@/lib/discordConfig';
 
 import React, { useState, useEffect } from 'react';
 import { Webhook, Check, AlertCircle, Loader2 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
 import { testDiscordWebhook } from '@/lib/discord';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { getClientAuthStack } from '@/lib/authStack';
 import { readGroupSettingsFields } from '@/lib/groupSettings';
+import { apiFetch } from '@/lib/apiFetch';
 
 interface ClanSettingsProps {
   groupId: string;
@@ -103,58 +102,13 @@ export function ClanSettings({
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string; game?: string } | null>(null);
   const { t } = useLanguage();
-  const canUseV2Api = getClientAuthStack() === 'v2';
-  const [settingsReady, setSettingsReady] = useState(!canUseV2Api);
+  const [settingsReady, setSettingsReady] = useState(false);
 
   // Sync state when props change (when group data loads)
   useEffect(() => {
     let isMounted = true;
 
-    const syncFromProps = () => {
-      if (!isMounted) {
-        return;
-      }
-
-      setGameConfig({
-        aoc: {
-          webhookUrl: currentAocWebhookUrl,
-          eventsWebhookUrl: currentAocEventsWebhookUrl,
-          announcementRoleId: aocAnnouncementRoleId,
-          eventsRoleId: aocEventsRoleId,
-        },
-        sc: {
-          webhookUrl: currentScWebhookUrl,
-          eventsWebhookUrl: currentScEventsWebhookUrl,
-          announcementRoleId: scAnnouncementRoleId,
-          eventsRoleId: scEventsRoleId,
-        },
-        ror: {
-          webhookUrl: currentRorWebhookUrl,
-          eventsWebhookUrl: currentRorEventsWebhookUrl,
-          announcementRoleId: rorAnnouncementRoleId,
-          eventsRoleId: rorEventsRoleId,
-        },
-        wowforever: {
-          webhookUrl: currentWowForeverWebhookUrl,
-          eventsWebhookUrl: currentWowForeverEventsWebhookUrl,
-          announcementRoleId: wowForeverAnnouncementRoleId,
-          eventsRoleId: wowForeverEventsRoleId,
-        },
-        cc: {
-          webhookUrl: '',
-          eventsWebhookUrl: '',
-          announcementRoleId: '',
-          eventsRoleId: '',
-        },
-      });
-    };
-
     async function refreshFromApi() {
-      if (!canUseV2Api) {
-        syncFromProps();
-        return;
-      }
-
       setSettingsReady(false);
       setError(null);
       setSaved(false);
@@ -231,7 +185,6 @@ export function ClanSettings({
       isMounted = false;
     };
   }, [
-    canUseV2Api,
     groupId,
     currentAocWebhookUrl,
     currentAocEventsWebhookUrl,
@@ -286,8 +239,7 @@ export function ClanSettings({
       updateData[columns.announcementRoleId] = currentConfig.announcementRoleId.trim() || null;
       updateData[columns.eventsRoleId] = currentConfig.eventsRoleId.trim() || null;
 
-      if (canUseV2Api) {
-        const response = await fetch('/api/group/settings', {
+      const response = await apiFetch('/api/group/settings', {
           method: 'POST',
           credentials: 'include',
           headers: {
@@ -298,20 +250,11 @@ export function ClanSettings({
             group_id: groupId,
             changes: updateData,
           }),
-        });
+      });
 
-        if (!response.ok) {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          throw new Error(payload.details || payload.error || `Failed to save settings (${response.status})`);
-        }
-      } else {
-        const { error: updateError } = await supabase
-          .from('groups')
-          .update(updateData)
-          .eq('id', groupId)
-          .select();
-
-        if (updateError) throw updateError;
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        throw new Error(payload.details || payload.error || `Failed to save settings (${response.status})`);
       }
 
       setSaved(true);

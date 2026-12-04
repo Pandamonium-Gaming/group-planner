@@ -40,13 +40,14 @@ it('loads and mutates guild bank data through the signed API without using Supab
     await result.current.deposit({ resource_id: 'resource-1', quantity: 3, notes: 'Contribution' });
   });
 
-  expect(global.fetch).toHaveBeenCalledWith('/api/group/bank?group_id=group-1', {
+  expect(global.fetch).toHaveBeenCalledWith('/api/group/bank?group_id=group-1&game_slug=aoc', expect.objectContaining({
     credentials: 'include', cache: 'no-store',
-  });
+  }));
   expect(global.fetch).toHaveBeenCalledWith('/api/group/bank', expect.objectContaining({
     method: 'POST',
     body: JSON.stringify({
       action: 'deposit', group_id: 'group-1', resource_id: 'resource-1', quantity: 3, notes: 'Contribution',
+      game_slug: 'aoc',
     }),
   }));
   expect(mockSupabase.from).not.toHaveBeenCalled();
@@ -60,8 +61,10 @@ it('surfaces failed v2 mutations without retrying through Supabase', async () =>
   const { result } = renderHook(() => useGuildBank('group-1'));
   await waitFor(() => expect(result.current.loading).toBe(false));
 
-  await expect(result.current.withdraw({ resource_id: 'resource-1', quantity: 1 }))
-    .rejects.toThrow('Forbidden');
+  await act(async () => {
+    await expect(result.current.withdraw({ resource_id: 'resource-1', quantity: 1 }))
+      .rejects.toThrow('Forbidden');
+  });
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(mockSupabase.from).not.toHaveBeenCalled();
 });

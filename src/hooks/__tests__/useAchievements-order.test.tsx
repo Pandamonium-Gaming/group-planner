@@ -1,45 +1,37 @@
 import { renderHook, waitFor } from '@testing-library/react';
-import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiFetch';
 import { useAchievements } from '../useAchievements';
 
-jest.mock('@/lib/authStack', () => ({ getClientAuthStack: () => 'v1' }));
-jest.mock('@/lib/supabase', () => ({ supabase: { from: jest.fn() } }));
+jest.mock('@/lib/apiFetch', () => ({ apiFetch: jest.fn() }));
 
-const mockSupabase = jest.mocked(supabase);
+const first = {
+  id: 'group-achievement-a',
+  group_id: 'group-one',
+  achievement_id: 'achievement-a',
+  current_value: 0,
+  is_unlocked: false,
+  created_at: '',
+  updated_at: '',
+  definition: { id: 'achievement-a' },
+};
+const second = {
+  ...first,
+  id: 'group-achievement-b',
+  achievement_id: 'achievement-b',
+  definition: { id: 'achievement-b' },
+};
 
-it('orders legacy achievement definitions and progress with ID tie-breakers', async () => {
-  const ordersByTable: Record<string, Array<[string, { ascending?: boolean }]>> = {};
-  const createQuery = (table: string) => {
-    const query = {
-      select: jest.fn(),
-      eq: jest.fn(),
-      order: jest.fn(),
-      then: (resolve: (result: { data: unknown[]; error: null }) => unknown) =>
-        Promise.resolve({ data: [], error: null }).then(resolve),
-    };
-    query.select.mockReturnValue(query);
-    query.eq.mockReturnValue(query);
-    query.order.mockImplementation((column: string, options: { ascending?: boolean }) => {
-      (ordersByTable[table] ??= []).push([column, options]);
-      return query;
-    });
-    return query;
-  };
-  mockSupabase.from
-    .mockReturnValueOnce(createQuery('achievement_definitions') as never)
-    .mockReturnValueOnce(createQuery('group_achievements') as never);
+it('preserves the server-defined achievement ordering', async () => {
+  jest.mocked(apiFetch).mockResolvedValue({
+    ok: true,
+    json: async () => ({ achievements: [second, first] }),
+  } as Response);
 
   const { result } = renderHook(() => useAchievements('group-one'));
   await waitFor(() => expect(result.current.loading).toBe(false));
 
-  expect(ordersByTable).toEqual({
-    achievement_definitions: [
-      ['sort_order', { ascending: true }],
-      ['id', { ascending: true }],
-    ],
-    group_achievements: [
-      ['created_at', { ascending: true }],
-      ['id', { ascending: true }],
-    ],
-  });
+  expect(result.current.achievements.map(row => row.achievement_id)).toEqual([
+    'achievement-b',
+    'achievement-a',
+  ]);
 });

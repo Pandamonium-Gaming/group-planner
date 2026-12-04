@@ -137,6 +137,16 @@
     "failed": "Gegevensoverdracht mislukt.",
     "tooLarge": "Kies een JSON-bestand kleiner dan 2 MB."
   },
+  "classOverview": {
+    "title": "Klassen",
+    "description": "Bekijk de klassenverdeling van je groep en vind personages van elke klasse.",
+    "archetypes": "Gegroepeerd op primair archetype, met de gecombineerde klasse van elk personage.",
+    "covered": "{{covered}} / {{total}} klassen vertegenwoordigd",
+    "characters": "{{count}} personages",
+    "share": "{{count}} ({{percent}})",
+    "noCoverage": "Geen personages van deze klasse in het huidige filter.",
+    "unsupported": "Dit spel houdt geen klassen bij."
+  },
   "professionOverview": {
     "title": "Beroepen",
     "description": "Vind de ambachtslieden en verzamelaars van je groep in één oogopslag.",
@@ -226,6 +236,8 @@
     "more": "Meer"
   },
   "auth": {
+    "sessionUnavailable": "Je aanmelding kon niet worden gecontroleerd",
+    "sessionUnavailableDescription": "We konden je opgeslagen sessie niet controleren. Probeer opnieuw verbinding te maken voordat je opnieuw inlogt.",
     "signInWithDiscord": "Log in met Discord",
     "signingIn": "Aan het inloggen...",
     "signInDescription": "Log in met je Discord account om de skill matrix van je groep te beheren, evenementen aan te maken en groepen te organiseren.",
@@ -288,6 +300,7 @@
     "allGamesEnabled": "Alle beschikbare spellen zijn al ingeschakeld."
   },
   "character": {
+    "guildRank": "Gilderang",
     "owner": "Eigenaar",
     "ownerUnknown": "Eigenaar niet beschikbaar",
     "unclaimed": "Niet geclaimd",
@@ -312,7 +325,39 @@
     "novice": "Beginner",
     "linkToMain": "Koppelen aan hoofdpersonage"
   },
+  "wowSkills": {
+    "title": "Vaardigheden",
+    "secondaryTitle": "Secundaire beroepen",
+    "otherTitle": "Overige vaardigheden",
+    "help": "Selecteer de vaardigheden die je wilt vastleggen. Ze gebruiken geen plaatsen voor primaire beroepen. Leg de aangeleerde rang apart vast en laat onbekende waarden leeg.",
+    "otherHelp": "Voeg klasse-, wapen-, verdedigings- of rijvaardigheden toe met hun namen in het spel. Er worden geen klassebeperkingen of rangen aangenomen.",
+    "cooking": "Koken",
+    "firstAid": "Eerste hulp",
+    "fishing": "Vissen",
+    "rank": "Aangeleerde rang",
+    "current": "Huidige vaardigheid",
+    "max": "Maximale vaardigheid",
+    "progress": "Huidige / maximale vaardigheid",
+    "unknown": "?",
+    "name": "Naam van de vaardigheid",
+    "category": "Vaardigheidscategorie",
+    "entry": "Vaardigheid {number}",
+    "add": "Andere vaardigheid toevoegen",
+    "remove": "Vaardigheid verwijderen",
+    "noneRecorded": "Geen vaardigheden vastgelegd.",
+    "invalid": "Controleer namen, categorieën en rangen. Namen moeten uniek zijn en mogen geen primaire beroepen zijn. Waarden moeten niet-negatieve gehele getallen zijn en de huidige vaardigheid mag niet hoger zijn dan het maximum.",
+    "categories": {
+      "secondary": "Secundair beroep",
+      "class": "Klassevaardigheid",
+      "weapon": "Wapenvaardigheid",
+      "defence": "Verdedigingsvaardigheid",
+      "riding": "Rijvaardigheid"
+    }
+  },
   "wowForever": {
+    "eventRoles": {
+      "healer": "Genezer"
+    },
     "invalidEventType": "Kies een evenementtype dat beschikbaar is voor dit spel.",
     "legacyEventType": "Dit bestaande evenement gebruikt een oud type. Het blijft behouden tenzij je een nieuw type kiest.",
     "eventTypes": {
@@ -817,6 +862,12 @@
   "bank": {
     "title": "Groep bank",
     "gold": "Goud",
+    "goldShort": "g",
+    "silver": "Zilver",
+    "silverShort": "z",
+    "copper": "Koper",
+    "copperShort": "k",
+    "errorInsufficientGold": "Onvoldoende geld in de bank",
     "inventory": "Inventaris",
     "transactions": "Transacties",
     "requests": "Verzoeken",

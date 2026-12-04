@@ -19,12 +19,14 @@ jest.mock('@/server/groups/event-service', () => ({
 }));
 jest.mock('@/server/permissions/group-permissions-service', () => ({ getGroupPermissionsSnapshot: jest.fn() }));
 const { auth } = jest.requireMock('@/auth') as { auth: jest.Mock };
+jest.mock('@/lib/authStack', () => ({ getServerAuthStack: () => 'v2' }));
 const backend = process.env.APP_DATA_BACKEND;
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const body = { action: 'set_rsvp', group_id: 'group-one', event_id: 'event-one', user_id: 'forged' };
 const request = { url: 'http://localhost/api/group/events?group_id=group-one&game_slug=wowforever',
-  nextUrl: new URL('http://localhost/api/group/events?group_id=group-one&game_slug=wowforever'), json: async () => body } as unknown as NextRequest;
+  nextUrl: new URL('http://localhost/api/group/events?group_id=group-one&game_slug=wowforever'),
+  headers: { get: () => null }, json: async () => body } as unknown as NextRequest;
 beforeEach(() => {
   jest.resetAllMocks();
   process.env.APP_DATA_BACKEND = 'postgres';
@@ -98,6 +100,7 @@ it('omits guest email from legacy member event rosters', async () => {
   const selection = eventSelect.mock.calls[0][0] as string;
   expect(selection).toContain(`guest_event_rsvps (${EVENT_GUEST_RSVP_SELECT})`);
   expect(selection).not.toMatch(/\bguest_email\b/);
+  expect(selection).not.toMatch(/\bwaitlisted_at\b/);
   expect(eventQuery.order.mock.calls).toEqual([
     ['starts_at', { ascending: true }],
     ['id', { ascending: true }],

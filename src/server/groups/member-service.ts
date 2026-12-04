@@ -3,6 +3,7 @@ import { getPrisma } from '@/server/data/prisma';
 import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 import { getRoleHierarchy, type GroupRole } from '@/lib/permissions';
 import { getWowForeverFaction, isValidWowForeverSelection, resetChangedWowProfessionRanks } from '@/games/wowforever/config';
+import { isValidWowSkills } from '@/games/wowforever/config/skills';
 import { PROFESSION_BY_ID } from '@/lib/professions';
 import { groupLock, MemberRequestError, memberId, memberObject } from './member-request';
 import { subscriberFields, subscriberTier, syncStandaloneSubscriberShips } from './subscriber-service';
@@ -59,6 +60,14 @@ function characterFields(input: Record<string, unknown>, gameSlug: string): Part
         || !input.preferred_role.every((item): item is string => typeof item === 'string' && item.length <= 50)) invalid('Invalid preferred roles');
       result.preferred_role = input.preferred_role;
     }
+  }
+  if ('wow_skills' in input) {
+    if (!isValidWowSkills(input.wow_skills) || (gameSlug !== 'wowforever' && input.wow_skills.length > 0)) {
+      invalid('Invalid WoW skill data');
+    }
+    result.wow_skills = input.wow_skills.map(({ name, category, rank, current, max }) => ({
+      name, category, rank, current, max,
+    }));
   }
   if (gameSlug === 'aoc') {
     if ('race' in input) {

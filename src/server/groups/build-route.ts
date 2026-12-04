@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { auth } from '@/auth';
 import { MemberRequestError } from './member-request';
 import { mutateStandaloneBuild, readStandaloneBuilds } from './build-service';
+import { getRequestUser } from '@/server/auth/request-user';
 
 export async function standaloneBuildRequest(request: NextRequest, mutate = false) {
   try {
-    const userId = (await auth())?.user?.id ?? null;
+    const userId = (await getRequestUser(request))?.id ?? null;
     if (!mutate) {
       return NextResponse.json(await readStandaloneBuilds(userId, request.nextUrl.searchParams.get('group_id'),
         request.nextUrl.searchParams.get('comments_for')));

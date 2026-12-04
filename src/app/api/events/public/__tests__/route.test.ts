@@ -37,6 +37,7 @@ it('omits private RSVP notes and guest emails from public event results', async 
   expect(selection).toContain(PUBLIC_EVENT_RSVP_SELECT.trim());
   expect(selection).toContain(EVENT_GUEST_RSVP_SELECT);
   expect(selection).not.toMatch(/\bnote\b|\bguest_email\b/);
+  expect(selection).not.toMatch(/\bwaitlisted_at\b/);
   expect(query.order.mock.calls).toEqual([
     ['starts_at', { ascending: true }],
     ['id', { ascending: true }],

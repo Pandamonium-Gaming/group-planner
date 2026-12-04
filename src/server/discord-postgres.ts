@@ -102,7 +102,9 @@ export async function deliverStandaloneWebhook(
     },
     select: { id: true },
   });
-  const result = await attemptDiscordWebhook(webhook, payload, skipReason);
+  const result = !skipReason && process.env.STANDALONE_DISCORD_WEBHOOKS_ENABLED !== 'true'
+    ? { status: 'failed' as const, httpStatus: null, message: 'Standalone Discord webhook delivery is disabled' }
+    : await attemptDiscordWebhook(webhook, payload, skipReason);
   try {
     await database.discord_webhook_logs.update({
       where: { id: log.id },

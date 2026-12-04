@@ -1,8 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/lib/supabase';
-import { getClientAuthStack } from '@/lib/authStack';
+import { apiFetch } from '@/lib/apiFetch';
 import {
   ClanAchievementWithDefinition,
   AchievementDefinition,
@@ -27,6 +26,27 @@ export function useAchievements(groupId: string | null): UseAchievementsReturn {
   const [loading, setLoading] = useState(() => groupId !== null);
   const [error, setError] = useState<string | null>(null);
 
+  const request = useCallback(async (body?: Record<string, unknown>) => {
+    const response = await apiFetch(body ? '/api/group/achievements/sync' : `/api/group/achievements/sync?group_id=${encodeURIComponent(groupId || '')}`, {
+      method: body ? 'POST' : 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    });
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new Error('Invalid JSON response from achievements API');
+    }
+    if (!response.ok) {
+      const message = payload && typeof payload === 'object' && 'error' in payload
+        && typeof payload.error === 'string' ? payload.error : `Achievement request failed (${response.status})`;
+      throw new Error(message);
+    }
+    return payload;
+  }, [groupId]);
+
   const fetchData = useCallback(async () => {
     if (!groupId) {
       setLoading(false);
@@ -37,80 +57,21 @@ export function useAchievements(groupId: string | null): UseAchievementsReturn {
     setError(null);
 
     try {
-      if (getClientAuthStack() === 'v2') {
-        const response = await fetch(`/api/group/achievements/sync?group_id=${encodeURIComponent(groupId)}`, {
-          credentials: 'include', cache: 'no-store',
-        });
-        const payload = await response.json() as { achievements?: ClanAchievementWithDefinition[]; error?: string };
-        if (!response.ok) throw new Error(payload.error || `Failed to load achievements (${response.status})`);
-        if (!Array.isArray(payload.achievements) || payload.achievements.some(row => !row?.definition?.id || !row.achievement_id)) {
-          throw new Error('Invalid achievement response');
-        }
-        setAchievements(payload.achievements);
-        setDefinitions(payload.achievements.map(row => row.definition));
-        return;
+      const payload = await request() as { achievements?: ClanAchievementWithDefinition[] };
+      if (!Array.isArray(payload.achievements) || payload.achievements.some(row => !row?.definition?.id || !row.achievement_id)) {
+        throw new Error('Invalid achievement response');
       }
-
-      // Fetch all definitions
-      const { data: defs, error: defsError } = await supabase
-        .from('achievement_definitions')
-        .select('*')
-        .order('sort_order', { ascending: true })
-        .order('id', { ascending: true });
-
-      if (defsError) throw defsError;
-      setDefinitions((defs || []) as AchievementDefinition[]);
-
-      // Fetch clan achievements
-      const { data: clanAchievements, error: achieveError } = await supabase
-        .from('group_achievements')
-        .select('*')
-        .eq('group_id', groupId)
-        .order('created_at', { ascending: true })
-        .order('id', { ascending: true });
-
-      if (achieveError) {
-        console.error('Error fetching clan achievements:', achieveError);
-        throw achieveError;
-      }
-
-      // Merge with definitions for complete list
-      const achievementMap = new Map(
-        (clanAchievements || []).map((a) => [a.achievement_id, a])
-      );
-
-      const merged = (defs || []).map((def) => {
-        const existing = achievementMap.get(def.id);
-        if (existing) {
-          return {
-            ...existing,
-            definition: def,
-          } as ClanAchievementWithDefinition;
-        }
-        return {
-          id: `pending-${def.id}`,
-          group_id: groupId,
-          achievement_id: def.id,
-          current_value: 0,
-          is_unlocked: false,
-          created_at: '',
-          updated_at: '',
-          definition: def,
-        } as ClanAchievementWithDefinition;
-      });
-
-      setAchievements(merged);
+      setAchievements(payload.achievements);
+      setDefinitions(payload.achievements.map(row => row.definition));
     } catch (err) {
       console.error('Error fetching achievements:', err);
-      if (getClientAuthStack() === 'v2') {
-        setAchievements([]);
-        setDefinitions([]);
-      }
+      setAchievements([]);
+      setDefinitions([]);
       setError(err instanceof Error ? err.message : 'Failed to load achievements');
     } finally {
       setLoading(false);
     }
-  }, [groupId]);
+  }, [groupId, request]);
 
   useEffect(() => {
     const timerId = setTimeout(() => {
@@ -135,39 +96,18 @@ export function useAchievements(groupId: string | null): UseAchievementsReturn {
     const def = definitions.find((d) => d.id === achievementId);
     if (!def) throw new Error('Achievement not found');
 
-    const isUnlocked = value >= def.requirement_value;
-    if (getClientAuthStack() === 'v2') {
-      const response = await fetch('/api/group/achievements/sync', {
-        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'update_progress', group_id: groupId, achievement_id: achievementId, value }),
-      });
-      if (!response.ok) {
-        const payload = await response.json() as { error?: string };
-        const message = payload.error || `Failed to update achievement (${response.status})`;
-        setError(message);
-        throw new Error(message);
-      }
-      await fetchData();
-      return;
-    }
-
-    const { data: { user } } = await supabase.auth.getUser();
-
-    const { error: upsertError } = await supabase
-      .from('group_achievements')
-      .upsert({
+    try {
+      await request({
+        action: 'update_progress',
         group_id: groupId,
         achievement_id: achievementId,
-        current_value: value,
-        is_unlocked: isUnlocked,
-        unlocked_at: isUnlocked ? new Date().toISOString() : null,
-        first_contributor_id: isUnlocked ? user?.id : null,
-        updated_at: new Date().toISOString(),
-      }, {
-        onConflict: 'group_id,achievement_id',
+        value,
       });
-
-    if (upsertError) throw upsertError;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to update achievement';
+      setError(message);
+      throw err;
+    }
     await fetchData();
   };
 

@@ -14,7 +14,7 @@ test('standalone guild bank enforces permissions, minimum roles and atomic trans
   if (!connectionString) throw new Error('Standalone test database is required');
   const url = new URL(connectionString);
   assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname));
-  assert.equal(url.pathname, '/group_planner_rehearsal_validation');
+  assert.ok(['/group_planner_rehearsal_validation', '/group_planner_bank_scope_reconcile_20261201'].includes(url.pathname));
   assert.equal(url.search, '');
   assert.equal(url.hash, '');
   process.env.APP_DATABASE_URL = connectionString;
@@ -54,9 +54,55 @@ test('standalone guild bank enforces permissions, minimum roles and atomic trans
       group_id: groupId, name: 'Test Treasury', deposit_min_role: 'member', withdraw_min_role: 'officer',
     } });
     await database.bank_inventory.create({ data: {
-      bank_id: (await database.guild_banks.findUniqueOrThrow({ where: { group_id: groupId } })).id,
+      bank_id: (await database.guild_banks.findUniqueOrThrow({ where: { group_id_game_slug: { group_id: groupId, game_slug: 'aoc' } } })).id,
       resource_id: resourceId, quantity: 10,
     } });
+
+    const wowBank = await mutateStandaloneGuildBank(adminId, {
+      action: 'initialize_bank', group_id: groupId, game_slug: 'wowforever',
+    });
+    assert.ok('bank' in wowBank && wowBank.bank);
+    const wowResource = await database.resource_catalog.findFirstOrThrow({
+      where: { game_slug: 'wowforever', name: 'Runecloth' },
+    });
+    await mutateStandaloneGuildBank(memberId, {
+      action: 'deposit', group_id: groupId, game_slug: 'wowforever',
+      resource_id: wowResource.id, quantity: 3,
+    });
+    await mutateStandaloneGuildBank(officerId, {
+      action: 'adjust_gold', group_id: groupId, game_slug: 'wowforever', amount: 123456,
+    });
+    const wowRead = await readStandaloneGuildBank(adminId, groupId, 'wowforever');
+    assert.equal(wowRead.bank?.gold_balance, 123456);
+    assert.equal(wowRead.inventory[0].quantity, 3);
+    assert.ok(wowRead.resourceCatalog.every(resource => resource.game_slug === 'wowforever'));
+    await assert.rejects(mutateStandaloneGuildBank(officerId, {
+      action: 'adjust_gold', group_id: groupId, game_slug: 'wowforever',
+      amount: 100, notes: 'x'.repeat(1001),
+    }), error => error instanceof MemberRequestError && error.status === 400);
+    assert.equal((await readStandaloneGuildBank(adminId, groupId, 'wowforever')).bank?.gold_balance, 123456);
+    await assert.rejects(mutateStandaloneGuildBank(memberId, {
+      action: 'deposit', group_id: groupId, game_slug: 'wowforever', resource_id: resourceId, quantity: 1,
+    }), error => error instanceof MemberRequestError && error.status === 404);
+    if (url.pathname === '/group_planner_bank_scope_reconcile_20261201') {
+      await database.$executeRaw`ALTER TABLE public.bank_transactions ADD CONSTRAINT bank_reconcile_test_audit_failure CHECK (notes IS DISTINCT FROM 'reconcile-reject-audit')`;
+      try {
+        await assert.rejects(mutateStandaloneGuildBank(memberId, {
+          action: 'deposit', group_id: groupId, game_slug: 'wowforever', resource_id: wowResource.id,
+          quantity: 2, notes: 'reconcile-reject-audit',
+        }));
+        const afterFailure = await readStandaloneGuildBank(adminId, groupId, 'wowforever');
+        assert.equal(afterFailure.inventory[0].quantity, 3);
+        assert.equal(afterFailure.transactions.length, wowRead.transactions.length);
+      } finally {
+        await database.$executeRaw`ALTER TABLE public.bank_transactions DROP CONSTRAINT bank_reconcile_test_audit_failure`;
+      }
+    }
+    await assert.rejects(mutateStandaloneGuildBank(memberId, {
+      action: 'create_request', group_id: groupId, game_slug: 'wowforever', resource_id: wowResource.id,
+      quantity: 1, character_id: memberCharacterId,
+    }), error => error instanceof MemberRequestError && error.status === 404);
+    assert.equal((await readStandaloneGuildBank(adminId, groupId)).bank?.gold_balance, 0);
 
     await assert.rejects(readStandaloneGuildBank(outsiderId, groupId),
       error => error instanceof MemberRequestError && error.status === 403);
@@ -106,7 +152,7 @@ test('standalone guild bank enforces permissions, minimum roles and atomic trans
     await assert.rejects(mutateStandaloneGuildBank(officerId, {
       action: 'adjust_gold', group_id: groupId, amount: -1000,
     }), error => error instanceof MemberRequestError && error.status === 400);
-    assert.equal(Number((await database.guild_banks.findUniqueOrThrow({ where: { group_id: groupId } })).gold_balance), 75);
+    assert.equal(Number((await database.guild_banks.findUniqueOrThrow({ where: { group_id_game_slug: { group_id: groupId, game_slug: 'aoc' } } })).gold_balance), 75);
 
     await mutateStandaloneGuildBank(memberId, {
       action: 'create_request', group_id: groupId, resource_id: resourceId, quantity: 2,

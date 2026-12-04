@@ -7,6 +7,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { postEventNotification } from '@/lib/webhookClient';
 import { EventClassRoster } from './EventClassRoster';
+import { GuildRankBadge } from '@/components/characters/GuildRankBadge';
 import { CharacterWithProfessions } from '@/lib/types';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { AnonymousGuestForm } from '@/components/forms/AnonymousGuestForm';
@@ -17,7 +18,9 @@ import {
   RsvpStatus, 
   EventRole,
   getEventTypeForGame,
-  EVENT_ROLES,
+  EVENT_ROLE_FIELDS,
+  getEventRolesForGame,
+  getEventRoleForGame,
   RSVP_STATUSES,
   formatEventTime,
   formatTime,
@@ -83,13 +86,14 @@ export function EventCard({
       .map(char => {
         const mainChar = characters.find(c => c.user_id === char.user_id && c.is_main);
         const displayChar = mainChar || char;
-        return [char.user_id, { userId: char.user_id, characterName: displayChar.name }];
+        return [char.user_id, { userId: char.user_id, characterName: displayChar.name, characterId: displayChar.id }];
       })
   ).values());
 
   // Helper function to format attendee name (show char + discord name)
-  const formatAttendeeName = (rsvp: EventWithRsvps['rsvps'][0]): string => {
+  const formatAttendeeName = (rsvp: EventWithRsvps['rsvps'][0]) => {
     let charName = rsvp.character?.name;
+    let characterId = rsvp.character?.id || rsvp.character_id;
     const userName = rsvp.user?.display_name;
     
     // If no character linked but user exists, find their main character
@@ -97,17 +101,12 @@ export function EventCard({
       const userMainChar = characters.find(c => c.user_id === rsvp.user_id && c.is_main);
       if (userMainChar) {
         charName = userMainChar.name;
+        characterId = userMainChar.id;
       }
     }
     
-    if (charName && userName) {
-      return `${charName} (${userName})`;
-    } else if (charName) {
-      return charName;
-    } else if (userName) {
-      return userName;
-    }
-    return 'Unknown';
+    const name = charName && userName ? `${charName} (${userName})` : charName || userName || 'Unknown';
+    return <>{name} {charName && <GuildRankBadge characterId={characterId} />}</>;
   };
 
   // Wrapper for RSVP calls with error handling and loading state
@@ -136,6 +135,7 @@ export function EventCard({
   const isPast = isEventPast(event.starts_at);
   const isNow = isEventNow(event.starts_at, event.ends_at);
   const userRsvp = event.user_rsvp;
+  const userRole = getEventRoleForGame(userRsvp?.role ?? null, event.game_slug);
   
   // Check if user can edit or delete events
   const { loading } = usePermissions(groupId);
@@ -143,6 +143,14 @@ export function EventCard({
   const canDeleteEvent = hasPermission('events_delete_any') || (hasPermission('events_delete_own') && event.created_by === userId);
 
   const totalAttending = event.rsvp_counts.attending + (isV2 ? 0 : event.rsvp_counts.maybe);
+  const isWow = event.game_slug === 'wowforever';
+  const eventRoles = getEventRolesForGame(event.game_slug);
+  const hasRoleRequirements = (isV2 && event.game_slug === 'ror') || Object.keys(EVENT_ROLE_FIELDS).some(key => {
+    const fields = EVENT_ROLE_FIELDS[key as EventRole];
+    return event[fields.min] > 0 || event[fields.max] != null;
+  }) || (event.allow_combined_dps && event.combined_dps_max != null);
+  const showRoleComposition = isWow || hasRoleRequirements;
+  const allowRolelessAttendance = !showRoleComposition || (isV2 && !hasRoleRequirements);
 
   // Copy event link to clipboard
   const copyEventLink = () => {
@@ -156,9 +164,7 @@ export function EventCard({
   const userCountsTowardCapacity = userRsvp && (userRsvp.status === 'attending' || (!isV2 && userRsvp.status === 'maybe'));
   const effectiveAttending = userCountsTowardCapacity ? totalAttending - 1 : totalAttending;
   const isFull = event.max_attendees !== null && event.max_attendees !== undefined ? effectiveAttending >= event.max_attendees : false;
-  const rolesNeeded = event.tanks_min > 0 || event.clerics_min > 0 || event.bards_min > 0
-    || event.ranged_dps_min > 0 || event.melee_dps_min > 0 || (isV2 && (event.game_slug === 'ror'
-      || [event.tanks_max, event.clerics_max, event.bards_max, event.ranged_dps_max, event.melee_dps_max, event.combined_dps_max].some(value => value != null)));
+  const isAtCapacity = !isV2 && isFull && !userCountsTowardCapacity;
 
   return (
     <div
@@ -300,11 +306,11 @@ export function EventCard({
           {!isPublicView && <EventClassRoster event={event} />}
 
           {/* Role Requirements & Roster */}
-          {rolesNeeded && (
+          {showRoleComposition && (
             <div className="space-y-3">
               <h4 className="text-sm font-medium text-white">Role Composition</h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {Object.entries(EVENT_ROLES).map(([roleKey, roleConfig]) => {
+                {Object.entries(eventRoles).map(([roleKey, roleConfig]) => {
                   const role = roleKey as EventRole;
                   
                   // Skip individual DPS roles if combined
@@ -312,24 +318,10 @@ export function EventCard({
                     return null;
                   }
                   
-                  // Map role keys to database field names
-                  const minFieldMap: Record<EventRole, keyof EventWithRsvps> = {
-                    tank: 'tanks_min',
-                    cleric: 'clerics_min',
-                    bard: 'bards_min',
-                    ranged_dps: 'ranged_dps_min',
-                    melee_dps: 'melee_dps_min'
-                  };
-                  const maxFieldMap: Record<EventRole, keyof EventWithRsvps> = {
-                    tank: 'tanks_max',
-                    cleric: 'clerics_max',
-                    bard: 'bards_max',
-                    ranged_dps: 'ranged_dps_max',
-                    melee_dps: 'melee_dps_max'
-                  };
-                  const minimum = event[minFieldMap[role]] as number;
-                  const maximum = event[maxFieldMap[role]] as number | null;
-                  if (!isV2 && minimum === 0 && !maximum) return null;
+                  const fields = EVENT_ROLE_FIELDS[role];
+                  const minimum = event[fields.min];
+                  const maximum = event[fields.max];
+                  if (!isV2 && !isWow && minimum === 0 && maximum == null) return null;
                   
                   const roleCounts = event.role_counts?.[role] || { attending: 0, maybe: 0 };
                   const attending = roleCounts.attending;
@@ -340,13 +332,14 @@ export function EventCard({
                   
                   // Get RSVPs for this role (both member and guest)
                   const roleRsvps = event.rsvps?.filter(rsvp => 
-                    rsvp.role === role && 
+                    getEventRoleForGame(rsvp.role, event.game_slug) === role &&
                     (rsvp.status === 'attending' || rsvp.status === 'maybe')
                   ) || [];
                   
                   // Get guest RSVPs for this role
                   const roleGuestRsvps = event.guest_rsvps?.filter(guest => 
-                    guest.role === role && (!isV2 || guest.status === 'attending' || guest.status === 'maybe')
+                    getEventRoleForGame(guest.role, event.game_slug) === role &&
+                    (!guest.status || guest.status === 'attending' || guest.status === 'maybe')
                   ) || [];
                   
                   // Format the count display
@@ -372,8 +365,8 @@ export function EventCard({
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <span className="text-lg">{roleConfig.icon}</span>
-                          <span className={`text-sm font-medium ${roleConfig.color}`}>
-                            {roleConfig.name}
+                          <span className="text-sm font-medium" style={{ color: roleConfig.color }}>
+                            {roleConfig.nameKey ? t(roleConfig.nameKey) : roleConfig.name}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -426,7 +419,9 @@ export function EventCard({
                               key={`guest-${idx}`}
                               className="flex items-center gap-1.5 text-slate-400 italic"
                             >
-                              <Check size={12} className="text-blue-400" />
+                              {guest.status === 'maybe'
+                                ? <HelpCircle size={12} className="text-yellow-400" />
+                                : <Check size={12} className="text-blue-400" />}
                               <span className="truncate">
                                 {guest.guest_name}
                                 <span className="text-slate-500 text-xs ml-1">(guest)</span>
@@ -472,7 +467,7 @@ export function EventCard({
                 })}
                 
                 {/* Combined DPS card if enabled */}
-                {event.allow_combined_dps && (isV2 || event.ranged_dps_min > 0 || event.melee_dps_min > 0 || event.ranged_dps_max || event.melee_dps_max) && (
+                {event.allow_combined_dps && (isV2 || isWow || event.ranged_dps_min > 0 || event.melee_dps_min > 0 || event.combined_dps_max != null) && (
                   (() => {
                     const combinedMin = (event.ranged_dps_min || 0) + (event.melee_dps_min || 0);
                     const combinedMax = event.combined_dps_max;
@@ -495,7 +490,7 @@ export function EventCard({
                     // Get combined guest RSVPs
                     const combinedGuestRsvps = (event.guest_rsvps || []).filter(guest =>
                       (guest.role === 'ranged_dps' || guest.role === 'melee_dps') &&
-                      (!isV2 || guest.status === 'attending' || guest.status === 'maybe')
+                      (!guest.status || guest.status === 'attending' || guest.status === 'maybe')
                     );
                     
                     let countDisplay;
@@ -580,7 +575,9 @@ export function EventCard({
                                 key={`combined-guest-${idx}`}
                                 className="flex items-center gap-1.5 text-slate-400 italic"
                               >
-                                <Check size={12} className="text-blue-400" />
+                                {guest.status === 'maybe'
+                                  ? <HelpCircle size={12} className="text-yellow-400" />
+                                  : <Check size={12} className="text-blue-400" />}
                                 <span className="text-xs text-slate-500">{guest.role === 'ranged_dps' ? '(Ranged)' : '(Melee)'}</span>
                                 <span className="truncate">
                                   {guest.guest_name}
@@ -643,7 +640,10 @@ export function EventCard({
                     id: row.id, name: row.guest_name, at: row.waitlisted_at, role: row.role,
                   })),
                 ].sort((a, b) => Date.parse(a.at ?? '') - Date.parse(b.at ?? '') || a.id.localeCompare(b.id))
-                  .map((row, index) => <li key={row.id}>{index + 1}. {row.name}{row.role && ` - ${EVENT_ROLES[row.role]?.name ?? row.role}`}</li>)}
+                  .map((row, index) => {
+                    const role = row.role && eventRoles[getEventRoleForGame(row.role, event.game_slug) ?? row.role];
+                    return <li key={row.id}>{index + 1}. {row.name}{row.role && ` - ${role?.nameKey ? t(role.nameKey) : role?.name ?? row.role}`}</li>;
+                  })}
               </ul>
               {isAdmin && !isPublicView && onRemoveGuest && (event.guest_rsvps ?? []).map(guest => (
                 <button key={guest.id} className="block text-sm text-red-300" disabled={isRsvpLoading}
@@ -667,6 +667,7 @@ export function EventCard({
               {event.is_public && !userId && (
                 <AnonymousGuestForm 
                   eventId={event.id}
+                  gameSlug={event.game_slug}
                   onSuccess={() => { void onGuestSignup?.(); }}
                 />
               )}
@@ -707,6 +708,7 @@ export function EventCard({
                           }`}
                         >
                           {user.characterName}
+                          {' '}<GuildRankBadge characterId={user.characterId} />
                         </button>
                       ))}
                     </div>
@@ -743,6 +745,7 @@ export function EventCard({
                           }`}
                         >
                           {character.name}
+                          <GuildRankBadge characterId={character.id} />
                           {character.is_main && <span className="text-xs text-yellow-400">★</span>}
                         </button>
                       ));
@@ -752,37 +755,30 @@ export function EventCard({
               )}
               
               {/* Role selector - show if any roles are needed */}
-              {rolesNeeded && (
+              {showRoleComposition && (
                 <div>
                   <label className="block text-xs text-slate-400 mb-2">
-                    RSVP with role <span className="text-red-400">*</span>
+                    RSVP with role {!allowRolelessAttendance && <span className="text-red-400">*</span>}
                   </label>
                   <div className="flex flex-wrap gap-2">
-                    {Object.entries(EVENT_ROLES).map(([roleKey, roleConfig]) => {
+                    {Object.entries(eventRoles).map(([roleKey, roleConfig]) => {
                       const role = roleKey as EventRole;
-                      const minFieldMap: Record<EventRole, keyof EventWithRsvps> = {
-                        tank: 'tanks_min',
-                        cleric: 'clerics_min',
-                        bard: 'bards_min',
-                        ranged_dps: 'ranged_dps_min',
-                        melee_dps: 'melee_dps_min'
-                      };
-                      const maxFieldMap: Record<EventRole, keyof EventWithRsvps> = {
-                        tank: 'tanks_max',
-                        cleric: 'clerics_max',
-                        bard: 'bards_max',
-                        ranged_dps: 'ranged_dps_max',
-                        melee_dps: 'melee_dps_max'
-                      };
-                      const minimum = event[minFieldMap[role]] as number;
-                      const maximum = event[maxFieldMap[role]] as number | null;
-                      if (!isV2 && minimum === 0 && !maximum) return null;
+                      const fields = EVENT_ROLE_FIELDS[role];
+                      const minimum = event[fields.min];
+                      const isCombinedDps = event.allow_combined_dps && (role === 'ranged_dps' || role === 'melee_dps');
+                      const maximum = isCombinedDps ? event.combined_dps_max : event[fields.max];
+                      if (!isV2 && !isWow && !isCombinedDps && minimum === 0 && maximum == null) return null;
                       
                       // Check if this role is full
                       const roleCounts = event.role_counts?.[role] || { attending: 0, maybe: 0 };
-                      const total = roleCounts.attending + (isV2 ? 0 : roleCounts.maybe);
+                      const total = isCombinedDps
+                        ? event.role_counts.ranged_dps.attending + event.role_counts.melee_dps.attending +
+                          (isV2 ? 0 : event.role_counts.ranged_dps.maybe + event.role_counts.melee_dps.maybe)
+                        : roleCounts.attending + (isV2 ? 0 : roleCounts.maybe);
                       const isRoleFull = maximum !== null && total >= maximum;
-                      const userInThisRole = userRsvp?.role === role && (userRsvp.status === 'attending' || userRsvp.status === 'maybe');
+                      const userInThisRole = (userRole === role ||
+                        (isCombinedDps && (userRole === 'ranged_dps' || userRole === 'melee_dps'))) &&
+                        (userRsvp?.status === 'attending' || userRsvp?.status === 'maybe');
                       
                       const isSelected = selectedRole === role;
                       
@@ -792,7 +788,7 @@ export function EventCard({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (isV2 || !isRoleFull || userInThisRole) {
+                            if (isV2 || (!isAtCapacity && (!isRoleFull || userInThisRole))) {
                               if (isSelected) {
                                 // Deselect the role
                                 setSelectedRole(null);
@@ -803,9 +799,9 @@ export function EventCard({
                               }
                             }
                           }}
-                          disabled={isRsvpLoading || (!isV2 && isRoleFull && !userInThisRole)}
+                          disabled={isRsvpLoading || (!isV2 && (isAtCapacity || (isRoleFull && !userInThisRole)))}
                           className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-all ${
-                            !isV2 && isRoleFull && !userInThisRole ? 'opacity-50 cursor-not-allowed bg-slate-900 text-slate-500' :
+                            !isV2 && (isAtCapacity || (isRoleFull && !userInThisRole)) ? 'opacity-50 cursor-not-allowed bg-slate-900 text-slate-500' :
                             isSelected
                               ? 'ring-2 ring-offset-2 ring-offset-slate-900 cursor-pointer'
                               : 'bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer'
@@ -816,7 +812,7 @@ export function EventCard({
                           } : undefined}
                         >
                           <span>{roleConfig.icon}</span>
-                          <span>{roleConfig.name}</span>
+                          <span>{roleConfig.nameKey ? t(roleConfig.nameKey) : roleConfig.name}</span>
                           {isRoleFull && !userInThisRole && <span className="text-xs ml-1">(Full)</span>}
                           {isSelected && <Check size={14} className="ml-1" />}
                         </button>
@@ -829,13 +825,13 @@ export function EventCard({
               {/* General RSVP options */}
               <div>
                 <label className="block text-xs text-slate-400 mb-2">
-                  {rolesNeeded
+                  {showRoleComposition
                     ? 'Or respond:'
                     : 'RSVP:'}
                 </label>
                 <div className="flex flex-wrap gap-2">
                   {/* Only show attending without role if no roles are needed */}
-                  {!rolesNeeded && (
+                  {allowRolelessAttendance && !selectedRole && (
                     <button
                       onClick={(e) => { 
                         e.stopPropagation(); 
@@ -858,24 +854,25 @@ export function EventCard({
                   )}
                   
                   {/* Show attending with role button if roles are needed and a role is selected */}
-                  {rolesNeeded && selectedRole && (
+                  {showRoleComposition && selectedRole && (
                     <button
                       onClick={(e) => { 
                         e.stopPropagation(); 
                         handleRsvpClick('attending', selectedRole);
                       }}
-                      disabled={isRsvpLoading}
+                      disabled={isAtCapacity || isRsvpLoading}
                       className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-all cursor-pointer ${
                         userRsvp?.status === 'attending' && userRsvp?.role === selectedRole
                           ? 'ring-2 ring-offset-2 ring-offset-slate-900 text-green-400'
                           : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                      } ${isRsvpLoading ? 'opacity-50 cursor-not-allowed' : ''}`}
+                      } ${isAtCapacity || isRsvpLoading ? 'opacity-50 cursor-not-allowed' : ''}`}
                       style={userRsvp?.status === 'attending' && userRsvp?.role === selectedRole ? { 
                         backgroundColor: '#22c55e30'
                       } : undefined}
                     >
                       <Check size={14} />
                       {isRsvpLoading ? 'Updating...' : 'Attending'}
+                      {isAtCapacity && ' (Full)'}
                     </button>
                   )}
                   

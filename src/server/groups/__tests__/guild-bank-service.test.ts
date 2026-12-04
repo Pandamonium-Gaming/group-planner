@@ -18,6 +18,7 @@ it('orders standalone guild-bank reads with stable ID tie-breakers', async () =>
     name: 'Guild Bank',
     gold_balance: 0,
   });
+
   const findInventory = jest.fn().mockResolvedValue([]);
   const findTransactions = jest.fn().mockResolvedValue([]);
   const findRequests = jest.fn().mockResolvedValue([]);
@@ -39,8 +40,10 @@ it('orders standalone guild-bank reads with stable ID tie-breakers', async () =>
   await readStandaloneGuildBank(userId, groupId);
 
   expect(findCatalog).toHaveBeenCalledWith({
+    where: { game_slug: 'aoc' },
     orderBy: [{ category: 'asc' }, { name: 'asc' }, { id: 'asc' }],
   });
+  expect(findBank).toHaveBeenCalledWith({ where: { group_id_game_slug: { group_id: groupId, game_slug: 'aoc' } } });
   expect(findInventory).toHaveBeenCalledWith(expect.objectContaining({
     orderBy: [{ last_updated_at: 'desc' }, { id: 'asc' }],
   }));
@@ -50,4 +53,21 @@ it('orders standalone guild-bank reads with stable ID tie-breakers', async () =>
   expect(findRequests).toHaveBeenCalledWith(expect.objectContaining({
     orderBy: [{ created_at: 'desc' }, { id: 'asc' }],
   }));
+});
+
+it('selects only the requested game bank and resource catalogue', async () => {
+  const findCatalog = jest.fn().mockResolvedValue([]);
+  const findBank = jest.fn().mockResolvedValue(null);
+  mockGetPrisma.mockReturnValue({
+    $transaction: (callback: (tx: unknown) => unknown) => callback({
+      resource_catalog: { findMany: findCatalog }, guild_banks: { findUnique: findBank },
+    }),
+  } as never);
+  mockPermissions.mockResolvedValue({
+    groupId, userId, role: 'member', permissions: [],
+  });
+  await readStandaloneGuildBank(userId, groupId, 'wowforever');
+  expect(findCatalog).toHaveBeenCalledWith(expect.objectContaining({ where: { game_slug: 'wowforever' } }));
+  expect(findBank).toHaveBeenCalledWith({ where: { group_id_game_slug: { group_id: groupId, game_slug: 'wowforever' } } });
+  await expect(readStandaloneGuildBank(userId, groupId, 'unknown')).rejects.toMatchObject({ status: 400 });
 });

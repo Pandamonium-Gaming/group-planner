@@ -97,6 +97,16 @@ test('standalone identity, permissions and database session revocation work with
       SELECT has_function_privilege('authenticated','public.save_site_admin_discord_webhook(text,uuid)','EXECUTE') AS allowed
     `;
     assert.equal(privateAccess[0].allowed, false);
+    const legacyFunctionAccess = await database.$queryRaw<{ role_name: string; function_count: bigint }[]>`
+      SELECT legacy.role_name, count(*)::bigint AS function_count
+      FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) AS legacy(role_name)
+      CROSS JOIN pg_proc AS p
+      JOIN pg_namespace AS n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public'
+        AND has_function_privilege(legacy.role_name, p.oid, 'EXECUTE')
+      GROUP BY legacy.role_name
+    `;
+    assert.deepEqual(legacyFunctionAccess, [], 'Legacy roles must not execute standalone public functions');
   } finally {
     try {
       await database.groups.deleteMany({ where: { id: groupId } });

@@ -508,7 +508,7 @@ it('reports a specific code for each site configuration failure without leaking 
   auth.mockResolvedValue({ user: { id: 'admin-1', discordId: '123456789012345678' } });
 
   process.env.ADMIN_DISCORD_ROLE_MENTIONS = '449231691198758925';
-  let response = await siteSettings(request());
+  let response: Response = await siteSettings(request());
   expect(response.status).toBe(500);
   expect(await response.json()).toMatchObject({ code: 'site_role_config' });
   expect(errorLog).toHaveBeenLastCalledWith(expect.stringContaining('site_role_config'), expect.stringContaining('ADMIN_DISCORD_ROLE_MENTIONS failed validation'));

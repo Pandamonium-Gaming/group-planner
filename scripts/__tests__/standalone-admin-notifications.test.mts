@@ -201,23 +201,7 @@ test('standalone admin notification settings use signed PostgreSQL authorization
     await database.admin_discord_notifications.deleteMany({ where: { OR: [{ group_id: groupId }, { actor_id: adminId, destination: 'site' }] } });
     await database.group_admin_discord.deleteMany({ where: { group_id: groupId } });
     await database.groups.deleteMany({ where: { id: groupId } });
-    if (originalSite) {
-      await database.site_admin_discord.upsert({
-        where: { id: true },
-        create: {
-          id: true, webhook_override: originalSite.webhook_override, destination_id: originalSite.destination_id,
-          role_mentions: originalSite.role_mentions ?? undefined, categories: originalSite.categories, updated_by: originalSite.updated_by,
-          updated_at: originalSite.updated_at,
-        },
-        update: {
-          webhook_override: originalSite.webhook_override, destination_id: originalSite.destination_id,
-          role_mentions: originalSite.role_mentions ?? undefined, categories: originalSite.categories, updated_by: originalSite.updated_by,
-          updated_at: originalSite.updated_at,
-        },
-      });
-    } else {
-      await database.site_admin_discord.deleteMany({ where: { id: true } });
-    }
+    await database.site_admin_discord.deleteMany({ where: { id: true } });
     const destinations = await database.admin_discord_destinations.findMany({
       where: { webhook_url: { in: [groupWebhook, siteWebhook] } }, select: { id: true },
     });

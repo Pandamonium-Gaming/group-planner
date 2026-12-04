@@ -1,61 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { auth } from '@/auth';
 import { createClient } from '@supabase/supabase-js';
-import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
+import { getRequestUser } from '@/server/auth/request-user';
 import { getDataBackend } from '@/server/data/backend';
+import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 
-type RequestUserContext = {
+type RequestContext = {
   candidateUserIds: string[];
 };
 
-async function resolveRequestUserContext(request: NextRequest): Promise<RequestUserContext> {
-  const candidateUserIds = new Set<string>();
-  const session = await auth();
-  const sessionUserId = session?.user?.id || null;
-  const discordId = session?.user?.discordId || null;
+async function resolveRequestUserContext(request: NextRequest): Promise<RequestContext | null> {
+  const user = await getRequestUser(request);
+  if (!user) return null;
 
-  if (sessionUserId) {
-    candidateUserIds.add(sessionUserId);
-  }
+  const candidateUserIds = new Set([user.id]);
+  if (getDataBackend() === 'supabase' && user.discordId) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (url && key) {
+      const supabaseAdmin = createClient(url, key);
+      const { data: linkedUsers, error } = await supabaseAdmin
+        .from('users')
+        .select('id')
+        .eq('discord_id', user.discordId);
 
-  if (getDataBackend() === 'postgres') {
-    return { candidateUserIds: Array.from(candidateUserIds) };
-  }
-
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (discordId && supabaseUrl && supabaseServiceRoleKey) {
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
-    const { data: linkedUsers, error: linkedUsersError } = await supabaseAdmin
-      .from('users')
-      .select('id')
-      .eq('discord_id', discordId);
-
-    if (!linkedUsersError) {
+      if (error) throw new Error(`Failed to resolve linked group accounts: ${error.message}`);
       (linkedUsers || []).forEach((linkedUser) => {
-        if (linkedUser?.id) {
-          candidateUserIds.add(linkedUser.id);
-        }
+        if (linkedUser?.id) candidateUserIds.add(linkedUser.id);
       });
-    }
-  }
-
-  if (candidateUserIds.size === 0) {
-    const authHeader = request.headers.get('authorization');
-    const token = authHeader?.replace('Bearer ', '').trim();
-
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (token && supabaseUrl && supabaseAnonKey) {
-      const userClient = createClient(supabaseUrl, supabaseAnonKey);
-      const {
-        data: { user },
-        error,
-      } = await userClient.auth.getUser(token);
-
-      if (!error && user?.id) {
-        candidateUserIds.add(user.id);
-      }
     }
   }
 
@@ -73,7 +44,7 @@ export async function GET(
     }
 
     const userContext = await resolveRequestUserContext(request);
-    if (userContext.candidateUserIds.length === 0) {
+    if (!userContext) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

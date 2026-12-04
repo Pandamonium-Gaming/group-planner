@@ -1,4 +1,8 @@
-import { readStandalonePublicGroup, submitStandaloneRecruitmentApplication } from '../public-service';
+import {
+  readStandalonePublicGroup,
+  submitLegacyRecruitmentApplication,
+  submitStandaloneRecruitmentApplication,
+} from '../public-service';
 import { MemberRequestError } from '../member-request';
 
 const mockGroupFindUnique = jest.fn();
@@ -9,6 +13,14 @@ const mockGroupGamesFindMany = jest.fn();
 const mockApplicationCreate = jest.fn();
 const mockQueryRaw = jest.fn();
 const mockTransaction = jest.fn();
+const mockSupabaseFrom = jest.fn();
+const mockCreateClient = jest.fn();
+const mockLegacyInsert = jest.fn();
+let legacyGroupResult: unknown;
+let legacyGamesResult: unknown;
+let legacyInsertResult: unknown;
+const originalSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const originalServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const transactionClient = {
   $queryRaw: (...args: unknown[]) => mockQueryRaw(...args),
   groups: { findUnique: (...args: unknown[]) => mockGroupFindUnique(...args) },
@@ -26,6 +38,20 @@ jest.mock('@/server/data/prisma', () => ({
     $transaction: (...args: unknown[]) => mockTransaction(...args),
   }),
 }));
+jest.mock('@supabase/supabase-js', () => ({ createClient: (...args: unknown[]) => mockCreateClient(...args) }));
+
+function legacyQuery(table: string) {
+  const query: Record<string, unknown> = {};
+  for (const method of ['select', 'eq']) query[method] = jest.fn(() => query);
+  query.maybeSingle = jest.fn(async () => legacyGroupResult);
+  query.insert = jest.fn((value: unknown) => {
+    mockLegacyInsert(value);
+    return query;
+  });
+  query.then = (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
+    Promise.resolve(table === 'group_games' ? legacyGamesResult : legacyInsertResult).then(resolve, reject);
+  return query;
+}
 
 const groupId = 'c0a80101-0000-4000-8000-000000000001';
 const validApplication = {
@@ -41,6 +67,20 @@ const validApplication = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://supabase.test';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  legacyGroupResult = {
+    data: { id: groupId, is_public: true, recruitment_open: true },
+    error: null,
+  };
+  legacyGamesResult = {
+    data: [{ game_slug: 'wowforever', archived: false }],
+    error: null,
+  };
+  legacyInsertResult = { error: null };
+  mockLegacyInsert.mockReset();
+  mockSupabaseFrom.mockImplementation((table: string) => legacyQuery(table));
+  mockCreateClient.mockReturnValue({ from: mockSupabaseFrom });
   mockGroupFindUnique.mockResolvedValue({
     id: groupId, name: 'Group', slug: 'group', is_public: true,
     recruitment_open: true, recruitment_message: null, public_description: null,
@@ -52,6 +92,13 @@ beforeEach(() => {
   mockQueryRaw.mockResolvedValue([]);
   mockApplicationCreate.mockResolvedValue({});
   mockTransaction.mockImplementation(async (callback: (tx: typeof transactionClient) => unknown) => callback(transactionClient));
+});
+
+afterEach(() => {
+  if (originalSupabaseUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+  else process.env.NEXT_PUBLIC_SUPABASE_URL = originalSupabaseUrl;
+  if (originalServiceRoleKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  else process.env.SUPABASE_SERVICE_ROLE_KEY = originalServiceRoleKey;
 });
 
 it('returns only public group fields with the summary counts and game rows', async () => {
@@ -118,4 +165,33 @@ it('rejects invalid fields, closed recruitment, and non-public groups', async ()
   await expect(submitStandaloneRecruitmentApplication(validApplication))
     .rejects.toMatchObject({ status: 403 });
   expect(mockApplicationCreate).not.toHaveBeenCalled();
+});
+
+it('submits validated legacy applications only for public groups, open recruitment, and enabled games', async () => {
+  await expect(submitLegacyRecruitmentApplication(validApplication)).resolves.toEqual({ success: true });
+  expect(mockCreateClient).toHaveBeenCalledWith('http://supabase.test', 'service-role');
+  expect(mockSupabaseFrom).toHaveBeenCalledWith('recruitment_applications');
+  expect(mockLegacyInsert).toHaveBeenCalledWith({
+    group_id: groupId,
+    game_slug: 'wowforever',
+    user_id: null,
+    discord_username: 'player-name',
+    character_name: 'Hero',
+    primary_class: 'Mage',
+    experience: 'Experienced player',
+    availability: 'Evenings',
+    message: 'Hello',
+  });
+
+  legacyGamesResult = {
+    data: [{ game_slug: 'wowforever', archived: true }],
+    error: null,
+  };
+  await expect(submitLegacyRecruitmentApplication(validApplication)).rejects.toMatchObject({ status: 409 });
+
+  legacyGroupResult = {
+    data: { id: groupId, is_public: true, recruitment_open: false },
+    error: null,
+  };
+  await expect(submitLegacyRecruitmentApplication(validApplication)).rejects.toMatchObject({ status: 409 });
 });

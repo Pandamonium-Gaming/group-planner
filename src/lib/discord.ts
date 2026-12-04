@@ -6,7 +6,9 @@
  */
 
 import { Event, Announcement, getEventTypeForGame } from './events';
+import { apiFetch } from './apiFetch';
 import { Clan } from './types';
+import { getURL } from './url';
 import {
   getGameEventsWebhookUrl,
   getGameWebhookUrl,
@@ -90,10 +92,9 @@ export async function sendDiscordWebhook(
     }
 
     // Use our API proxy to avoid CORS issues
-    const { webhookHeaders } = await import('./webhookClient');
-    const response = await fetch('/api/discord', {
+    const response = await apiFetch('/api/discord', {
       method: 'POST',
-      headers: await webhookHeaders(),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         webhookUrl,
         context,
@@ -157,8 +158,7 @@ export async function notifyNewEvent(
   const endsAt = event.ends_at ? new Date(event.ends_at) : null;
   
   // Build direct link to event
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '');
-  const eventUrl = `${baseUrl}/${groupSlug}/${event.game_slug || 'aoc'}/events#event-${event.id}`;
+  const eventUrl = `${getURL()}${groupSlug}/${event.game_slug || 'aoc'}/events#event-${event.id}`;
   
   // Build content with role ping if provided
   let content = '🆕 **New Event Created!**';
@@ -206,10 +206,13 @@ export async function notifyNewEvent(
   };
   
   const tankReq = formatRoleRequirement(event.tanks_min, event.tanks_max, '🛡️', event.tanks_min > 1 || (event.tanks_max && event.tanks_max > 1) ? 'Tanks' : 'Tank');
-  const clericReq = formatRoleRequirement(event.clerics_min, event.clerics_max, '✨', event.clerics_min > 1 || (event.clerics_max && event.clerics_max > 1) ? 'Clerics' : 'Cleric');
-  const bardReq = formatRoleRequirement(event.bards_min, event.bards_max, '🎵', event.bards_min > 1 || (event.bards_max && event.bards_max > 1) ? 'Bards' : 'Bard');
-  const rangedReq = formatRoleRequirement(event.ranged_dps_min, event.ranged_dps_max, '🏹', 'Ranged DPS');
-  const meleeReq = formatRoleRequirement(event.melee_dps_min, event.melee_dps_max, '⚔️', 'Melee DPS');
+  const healerName = event.game_slug === 'wowforever' ? 'Healer' : 'Cleric';
+  const clericReq = formatRoleRequirement(event.clerics_min, event.clerics_max, '✨', event.clerics_min > 1 || (event.clerics_max && event.clerics_max > 1) ? `${healerName}s` : healerName);
+  const bardReq = event.game_slug === 'wowforever' ? null : formatRoleRequirement(event.bards_min, event.bards_max, '🎵', event.bards_min > 1 || (event.bards_max && event.bards_max > 1) ? 'Bards' : 'Bard');
+  const rangedReq = event.allow_combined_dps
+    ? formatRoleRequirement(event.ranged_dps_min + event.melee_dps_min, event.combined_dps_max, '🏹', 'DPS (Ranged + Melee)')
+    : formatRoleRequirement(event.ranged_dps_min, event.ranged_dps_max, '🏹', 'Ranged DPS');
+  const meleeReq = event.allow_combined_dps ? null : formatRoleRequirement(event.melee_dps_min, event.melee_dps_max, '⚔️', 'Melee DPS');
   
   if (tankReq) roleRequirements.push(tankReq);
   if (clericReq) roleRequirements.push(clericReq);
@@ -275,8 +278,7 @@ export async function notifyAnnouncement(
   }
 
   // Build direct link to announcement
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '');
-  const announcementUrl = `${baseUrl}/${groupSlug}/${announcement.game_slug || 'aoc'}/events#announcement-${announcement.id}`;
+  const announcementUrl = `${getURL()}${groupSlug}/${announcement.game_slug || 'aoc'}/events#announcement-${announcement.id}`;
 
   return send(webhookUrl, {
     content,

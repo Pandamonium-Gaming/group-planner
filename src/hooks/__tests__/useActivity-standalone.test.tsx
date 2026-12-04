@@ -27,7 +27,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   global.fetch = mockFetch;
   mockFetch.mockImplementation(async (_input: string, init?: RequestInit) => {
-    if (!init?.method) return jsonResponse({ summaries, alerts });
+    if (init?.method === 'GET') return jsonResponse({ summaries, alerts });
     return jsonResponse({ success: true });
   });
 });
@@ -48,6 +48,10 @@ it('loads and mutates activity through the signed API without querying Supabase'
     .filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)).action);
   expect(actions).toEqual(['log_activity', 'acknowledge_alert']);
+  expect(mockFetch).toHaveBeenCalledWith(
+    `/api/group/activity?group_id=${groupId}`,
+    expect.objectContaining({ method: 'GET', credentials: 'include', cache: 'no-store' })
+  );
   expect(supabase.from).not.toHaveBeenCalled();
   expect(supabase.auth.getUser).not.toHaveBeenCalled();
 });

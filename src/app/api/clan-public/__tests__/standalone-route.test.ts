@@ -25,7 +25,10 @@ afterEach(() => {
 
 it('serves standalone public group data without Supabase credentials', async () => {
   mockRead.mockResolvedValue({
-    clan: { id: 'group-1' }, groupGames: [], memberCount: 0, characterCount: 0, upcomingEvents: 0,
+    clan: {
+      id: 'group-1', name: 'Group', slug: 'group', is_public: true,
+      recruitment_open: true, recruitment_message: null, public_description: null,
+    }, groupGames: [], memberCount: 0, characterCount: 0, upcomingEvents: 0,
   });
   const response = await GET({ url: 'http://localhost/api/clan-public?slug=group' } as never);
   expect(response.status).toBe(200);

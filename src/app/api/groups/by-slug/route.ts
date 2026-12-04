@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { auth } from '@/auth';
 import { createClient } from '@supabase/supabase-js';
 import { getDataBackend } from '@/server/data/backend';
 import { findStandaloneGroupBySlug, standaloneGroupLookupColumns } from '@/server/groups/group-repository';
+import { getRequestUser } from '@/server/auth/request-user';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -23,8 +23,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Missing slug' }, { status: 400 });
   }
 
-  const session = await auth();
-  if (!session?.user?.id) {
+  const user = await getRequestUser(request);
+  if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

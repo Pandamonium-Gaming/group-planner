@@ -25,11 +25,11 @@ async function groupPermissions(tx: Prisma.TransactionClient, userId: string, gr
   return getGroupPermissionsSnapshot(groupId, [userId], tx);
 }
 
-function isGroupMember(role: string | null | undefined) {
+export function isGroupMember(role: string | null | undefined) {
   return role === 'admin' || role === 'officer' || role === 'member';
 }
 
-function isOfficer(role: string | null | undefined) {
+export function isOfficer(role: string | null | undefined) {
   return role === 'admin' || role === 'officer';
 }
 
@@ -41,7 +41,7 @@ function validateDate(value: unknown, field: string, nullable: boolean) {
   return new Date(value);
 }
 
-function validateCaravan(input: Record<string, unknown>, partial: boolean) {
+export function validateCaravan(input: Record<string, unknown>, partial: boolean) {
   const keys = Object.keys(input);
   if (!keys.length || keys.some(key => !caravanFields.has(key))) {
     throw new MemberRequestError(400, 'Invalid caravan fields');
@@ -82,7 +82,7 @@ function validateCaravan(input: Record<string, unknown>, partial: boolean) {
   return changes;
 }
 
-function validateWaypoint(input: Record<string, unknown>) {
+export function validateWaypoint(input: Record<string, unknown>) {
   const keys = Object.keys(input);
   if (!keys.length || keys.some(key => !waypointFields.has(key))) {
     throw new MemberRequestError(400, 'Invalid caravan waypoint fields');

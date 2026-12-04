@@ -1,19 +1,19 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { GuildRankBadge } from '@/components/characters/GuildRankBadge';
 import { 
   Ship, Loader2, AlertCircle, Trash2,
   Sword, Shield, Package, Wrench, Search, Rocket, Heart,
   Zap, Users, Plane, Target, Radio, Pickaxe, Boxes, Truck
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiFetch';
 import { CharacterWithProfessions } from '@/lib/types';
 import shipsData from '@/config/games/star-citizen-ships.json';
 import { getManufacturerLogo } from '@/config/games/star-citizen-utils';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { SUBSCRIBER_COLORS } from '@/games/starcitizen/config/subscriber-ships';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { getClientAuthStack } from '@/lib/authStack';
 
 interface ShipData {
   id: string;
@@ -196,89 +196,37 @@ export function ShipsView({ characters, userId, canManage, groupId, gameSlug = '
     setLoading(true);
     setError(null);
     try {
-      if (groupId) {
-        try {
-          let headers: HeadersInit | undefined;
-          if (getClientAuthStack() !== 'v2') {
-            const session = await supabase.auth.getSession();
-            const accessToken = session.data.session?.access_token;
-            if (!accessToken) {
-              throw new Error('Missing Supabase access token for ships overview');
-            }
-            headers = { authorization: `Bearer ${accessToken}` };
-          }
-
-          const response = await fetch(`/api/group/ships-overview?group_id=${groupId}&game_slug=${gameSlug}`, {
-            headers,
-            credentials: 'include',
-          });
-
-          if (response.ok) {
-            const result = await response.json();
-            const overviewCharacters = (result.characters || []) as CharacterWithProfessions[];
-            const overviewShips = (result.ships || []) as CharacterShip[];
-
-            const shipsByCharacter: Record<string, CharacterShip[]> = {};
-            overviewCharacters.forEach(char => {
-              shipsByCharacter[char.id] = [];
-            });
-
-            overviewShips.forEach(ship => {
-              if (shipsByCharacter[ship.character_id]) {
-                shipsByCharacter[ship.character_id].push(ship);
-              }
-            });
-
-            setGuildCharacters(overviewCharacters);
-            setCharacterShips(shipsByCharacter);
-            setLoading(false);
-            return;
-          } else {
-            const errorData = await response.json().catch(() => ({}));
-            if (getClientAuthStack() === 'v2') throw new Error(errorData.error || `Failed to load ships (${response.status})`);
-            console.error('Ships overview API error:', response.status, errorData);
-          }
-        } catch (apiError) {
-          if (getClientAuthStack() === 'v2') throw apiError;
-          console.error('Ships overview API fetch error:', apiError);
-        }
+      if (!groupId) throw new Error('Group not found');
+      const response = await apiFetch(
+        `/api/group/ships-overview?group_id=${encodeURIComponent(groupId)}&game_slug=${encodeURIComponent(gameSlug)}`,
+        { credentials: 'include', cache: 'no-store' },
+      );
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({})) as { error?: string; details?: string };
+        throw new Error(payload.details || payload.error || `Failed to load ships (${response.status})`);
       }
 
-      if (getClientAuthStack() === 'v2') throw new Error('Group not found');
-      // Fallback to client-side query if API is unavailable
+      const result = await response.json() as {
+        characters?: CharacterWithProfessions[];
+        ships?: CharacterShip[];
+      };
+      if (!Array.isArray(result.characters) || !Array.isArray(result.ships)) {
+        throw new Error('Invalid ships overview response');
+      }
+
+      const sourceCharacters = result.characters.length > 0 ? result.characters : characters;
       const shipsByCharacter: Record<string, CharacterShip[]> = {};
-      characters.forEach(char => {
-        shipsByCharacter[char.id] = [];
+      sourceCharacters.forEach(char => { shipsByCharacter[char.id] = []; });
+      result.ships.forEach(ship => {
+        if (shipsByCharacter[ship.character_id]) shipsByCharacter[ship.character_id].push(ship);
       });
 
-      if (characters.length > 0) {
-        const { data, error: fetchError } = await supabase
-          .from('character_ships')
-          .select('*')
-          .in('character_id', characters.map(c => c.id));
-
-        if (fetchError) {
-          console.error('Error loading ships:', fetchError);
-          throw fetchError;
-        }
-
-        if (data) {
-          data.forEach(ship => {
-            if (shipsByCharacter[ship.character_id]) {
-              shipsByCharacter[ship.character_id].push(ship);
-            }
-          });
-        }
-      }
-
-      setGuildCharacters(characters);
+      setGuildCharacters(sourceCharacters);
       setCharacterShips(shipsByCharacter);
     } catch (err) {
       console.error('Failed to load ships:', err);
-      if (getClientAuthStack() === 'v2') {
-        setGuildCharacters([]);
-        setCharacterShips({});
-      }
+      setGuildCharacters([]);
+      setCharacterShips({});
       setError(err instanceof Error ? err.message : 'Failed to load ships');
     } finally {
       setLoading(false);
@@ -309,33 +257,19 @@ export function ShipsView({ characters, userId, canManage, groupId, gameSlug = '
     setDeleteConfirmOpen(false);
     setError(null);
     try {
-      if (getClientAuthStack() === 'v2') {
-        const response = await fetch('/api/group/ships', {
-          method: 'DELETE',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            group_id: groupId,
-            ship_record_id: shipIdToDelete,
-          }),
-        });
+      const response = await apiFetch('/api/group/ships', {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          group_id: groupId,
+          ship_record_id: shipIdToDelete,
+        }),
+      });
 
-        if (!response.ok) {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          throw new Error(payload.details || payload.error || `Failed to delete ship (${response.status})`);
-        }
-      } else {
-        const { error: deleteError } = await supabase
-          .from('character_ships')
-          .delete()
-          .eq('id', shipIdToDelete);
-
-        if (deleteError) {
-          console.error('Error deleting ship:', deleteError);
-          throw deleteError;
-        }
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        throw new Error(payload.details || payload.error || `Failed to delete ship (${response.status})`);
       }
 
       await loadCharacterShips();
@@ -509,7 +443,7 @@ export function ShipsView({ characters, userId, canManage, groupId, gameSlug = '
                                     const badge = getOwnershipBadge(ship);
                                     return (
                                     <div key={ship.id} className="flex items-center justify-between text-sm">
-                                      <span className="text-slate-300">{ship.characterName}</span>
+                                      <span className="text-slate-300">{ship.characterName} <GuildRankBadge characterId={ship.character_id} /></span>
                                       <span className={`text-xs px-2 py-0.5 rounded ${badge.className}`} style={badge.style}>
                                         {badge.label}
                                       </span>
@@ -595,7 +529,7 @@ export function ShipsView({ characters, userId, canManage, groupId, gameSlug = '
                                     const badge = getOwnershipBadge(ship);
                                     return (
                                     <div key={ship.id} className="flex items-center justify-between text-sm">
-                                      <span className="text-slate-300">{ship.characterName}</span>
+                                      <span className="text-slate-300">{ship.characterName} <GuildRankBadge characterId={ship.character_id} /></span>
                                       <span className={`text-xs px-2 py-0.5 rounded ${badge.className}`} style={badge.style}>
                                         {badge.label}
                                       </span>

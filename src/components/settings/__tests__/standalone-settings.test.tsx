@@ -13,7 +13,12 @@ import { getClientAuthStack } from '@/lib/authStack';
 jest.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: translate }) }));
 jest.mock('@/hooks/usePermissions', () => ({ usePermissions: () => ({ loading: false, hasPermission: () => true }) }));
 jest.mock('@/lib/authStack', () => ({ getClientAuthStack: jest.fn() }));
-jest.mock('@/lib/supabase', () => ({ supabase: { from: jest.fn() } }));
+jest.mock('@/lib/supabase', () => ({
+  supabase: {
+    from: jest.fn(),
+    auth: { getSession: jest.fn().mockResolvedValue({ data: { session: { access_token: 'legacy-token' } }, error: null }) },
+  },
+}));
 jest.mock('@/lib/discord', () => ({ testDiscordWebhook: jest.fn() }));
 jest.mock('@/components/ui/Skeleton', () => ({ Skeleton: () => null }));
 const translate = (key: string) => key;
@@ -119,17 +124,39 @@ it('reads rank configuration from the API and saves ordered ranks rather than st
   expect(supabase.from).not.toHaveBeenCalled();
 });
 
-it('preserves direct rank persistence for v1 without requiring fetch', async () => {
+it('saves rank settings through the authenticated API for v1', async () => {
   jest.mocked(getClientAuthStack).mockReturnValue('v1');
-  Reflect.deleteProperty(global, 'fetch');
-  const eq = jest.fn().mockResolvedValue({ error: null });
-  const update = jest.fn().mockReturnValue({ eq });
-  const { supabase: mockSupabase } = jest.requireMock('@/lib/supabase') as { supabase: { from: jest.Mock } };
-  mockSupabase.from.mockReturnValue({ update });
+  fetchMock.mockResolvedValueOnce(response({ wowforever_ranks_enabled: false, wowforever_custom_ranks: [] }))
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ success: true }) });
   render(<GameRankSettings groupId="group-one" gameSlug="wowforever" group={group} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Save Rank Settings' }));
-  await waitFor(() => expect(eq).toHaveBeenCalledWith('id', 'group-one'));
-  expect(supabase.from).toHaveBeenCalledWith('groups');
-  expect(update).toHaveBeenCalledWith({ wowforever_ranks_enabled: false, wowforever_custom_ranks: [] });
-  expect(fetchMock).not.toHaveBeenCalled();
+  const save = await screen.findByRole('button', { name: 'Save Rank Settings' });
+  fireEvent.click(save);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  const [, requestOptions] = fetchMock.mock.calls[1];
+  expect(requestOptions.method).toBe('POST');
+  expect(new Headers(requestOptions.headers).get('Authorization')).toBe('Bearer legacy-token');
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body).changes).toEqual({
+    wowforever_ranks_enabled: false, wowforever_custom_ranks: [],
+  });
+  expect(supabase.from).not.toHaveBeenCalled();
+});
+
+it('loads and saves game recruitment through the authenticated API for v1', async () => {
+  jest.mocked(getClientAuthStack).mockReturnValue('v1');
+  fetchMock.mockResolvedValueOnce(response({
+    wowforever_recruitment_open: true,
+    wowforever_recruitment_message: 'Looking for raiders',
+    wowforever_public_description: 'Casual progression guild',
+  })).mockResolvedValueOnce({ ok: true, json: async () => ({ success: true }) });
+  render(<GameRecruitmentSettings groupId="group-one" gameSlug="wowforever" />);
+
+  expect(await screen.findByDisplayValue('Looking for raiders')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'recruitment.saveSettings' }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body).changes).toEqual({
+    wowforever_recruitment_open: true,
+    wowforever_recruitment_message: 'Looking for raiders',
+    wowforever_public_description: 'Casual progression guild',
+  });
+  expect(supabase.from).not.toHaveBeenCalled();
 });

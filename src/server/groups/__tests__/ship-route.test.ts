@@ -87,13 +87,14 @@ it('requires an approved legacy membership and reads only Star Citizen character
   membershipQuery.eq.mockReturnValue(membershipQuery);
   const characterQuery = {
     eq: jest.fn(),
-    order: jest.fn((column: string, options?: { ascending?: boolean }) => {
-      characterOrderCalls.push([column, options]);
-      return characterQuery;
-    }),
+    order: jest.fn(),
     then: (resolve: (value: { data: never[]; error: null }) => unknown) => resolve({ data: [], error: null }),
   };
   characterQuery.eq.mockReturnValue(characterQuery);
+  characterQuery.order.mockImplementation((column: string, options?: { ascending?: boolean }) => {
+    characterOrderCalls.push([column, options]);
+    return characterQuery;
+  });
   const characterSelect = jest.fn(() => characterQuery);
   const from = jest.fn((table: string) => {
     if (table === 'group_members') return { select: jest.fn(() => membershipQuery) };

@@ -8,6 +8,7 @@ jest.mock('next/server', () => ({
   NextResponse: { json: (body: unknown, init?: ResponseInit) => ({ status: init?.status ?? 200, json: async () => body }) },
 }));
 jest.mock('@/auth', () => ({ auth: jest.fn() }));
+jest.mock('@/lib/authStack', () => ({ getServerAuthStack: () => 'v2' }));
 jest.mock('@/server/discord-postgres', () => ({ deliverStandaloneWebhook: jest.fn() }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
 jest.mock('../member-service', () => ({
@@ -134,5 +135,29 @@ it('keeps approval successful and logs delivery errors after the membership is c
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true });
     expect(log).toHaveBeenCalled();
+  } finally { log.mockRestore(); }
+});
+
+it('keeps approval successful and logs a disabled welcome delivery', async () => {
+  mockMutate.mockResolvedValue({
+    success: true,
+    welcome: {
+      groupId: 'group-1', membershipId: 'membership-1', groupName: 'Guild',
+      webhookUrl: 'https://discord.com/api/webhooks/123456789012345678/private-token',
+      welcomeEnabled: true, discordId: 'discord-user', discordUsername: 'member', gameSlug: 'aoc',
+    },
+  });
+  jest.mocked(deliverStandaloneWebhook).mockResolvedValueOnce({
+    success: false, skipped: false, error: 'Standalone Discord webhook delivery is disabled',
+  });
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const response = await POST(request({ action: 'accept_member', group_id: 'group-1', membership_id: 'membership-1' }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true });
+    expect(log).toHaveBeenCalledWith(
+      '[members] Membership approved, but Discord welcome failed:',
+      'Standalone Discord webhook delivery is disabled',
+    );
   } finally { log.mockRestore(); }
 });

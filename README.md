@@ -138,6 +138,17 @@ Vercel Cron is configured to run it every minute on **production**; this require
 a Vercel plan supporting that frequency. For local, preview or development
 deployments, use an external scheduler with the same authorization header.
 Separate databases, secrets and channels prevent cross-environment delivery.
+For the standalone backend, delivery is disabled unless both
+`STANDALONE_ADMIN_NOTIFICATIONS_ENABLED=true` and `CRON_SECRET` are configured.
+Setting the shared cron secret for other jobs does not enable this worker.
+Existing queued destinations may point to real Discord webhooks: do not enable
+delivery on a copied database without a controlled, isolated delivery setup.
+Interactive webhook sends, including membership welcomes and event notices,
+are separate and require `STANDALONE_DISCORD_WEBHOOKS_ENABLED=true`.
+Otherwise attempts fail explicitly and are recorded without sending. This flag
+does not enable the admin queue worker; review destinations before enabling
+either flag, and isolate outbound traffic or use controlled destinations for
+delivery testing. Both flags apply only to the standalone PostgreSQL backend.
 
 Rate-limited responses are rescheduled (at least one minute, at most five total
 attempts). Timeouts, network errors, server errors and interrupted workers are
@@ -319,25 +330,33 @@ For Supabase-exit migration rehearsal, use the stack profile that runs both app 
 
 ```powershell
 Copy-Item .env.stack.example .env.stack
-docker compose -f docker-compose.stack.yml up --build -d
-docker compose -f docker-compose.stack.yml ps
-docker compose -f docker-compose.stack.yml logs -f app
+# First initialize Garage and put the generated bucket credentials in .env.stack,
+# as described in "Standalone group icons (Garage)" below.
+$compose = @('docker-compose.stack.yml', 'docker-compose.garage.yml')
+docker compose -f $compose[0] -f $compose[1] --profile standalone run --build --rm app yarn db:migrate
+docker compose -f $compose[0] -f $compose[1] --profile standalone up -d
+docker compose -f $compose[0] -f $compose[1] --profile standalone ps
+docker compose -f $compose[0] -f $compose[1] --profile standalone logs -f app
 ```
 
 Stop stack:
 
 ```powershell
-docker compose -f docker-compose.stack.yml down
+docker compose -f docker-compose.stack.yml -f docker-compose.garage.yml --profile standalone down
 ```
 
-Remove stack including database volume:
+The named database and Garage volumes are retained when the stack stops.
 
-```powershell
-docker compose -f docker-compose.stack.yml down -v
-```
+Use this profile when validating migration behavior, data export/import, or endpoint parity.
+It selects the standalone PostgreSQL/Auth.js path and keeps the app, database, and
+private icon storage local. Do not copy production credentials into these local env files.
+Postgres is bound to loopback; set `POSTGRES_HOST_PORT` in `.env.stack` if local port 5432 is already in use.
 
-Use this profile when you are validating migration behavior, data export/import, or endpoint parity.
-It keeps the app and Postgres local and is the right choice for PR-06 rehearsal work.
+The standalone Compose file passes `NEXT_PUBLIC_AUTH_STACK=v2` as a Docker
+build argument. Next.js embeds public environment variables during the build;
+setting this flag only in a container's runtime environment does not switch
+the browser. Other Docker builds default to v1; explicitly pass
+`--build-arg NEXT_PUBLIC_AUTH_STACK=v2` when preparing an Auth.js image.
 
 ### Production-like Compose profile
 
@@ -442,9 +461,9 @@ job processes each group's achievement updates transactionally.
 
 The full Supabase exit is **not ready for application cutover**. Production keeps
 its existing Supabase authentication and data paths. The current foundation
-provides a verified data copy, Prisma models/migrations and standalone identity,
-profile and permission services. Remaining API, browser, storage, realtime and
-worker integrations still need conversion and parity testing.
+provides a verified data copy, Prisma models/migrations and standalone services.
+Browser, storage, realtime, worker and operational parity still require
+rehearsal before cutover.
 
 The rehearsal is isolated from the older Compose stacks and existing volumes.
 It binds PostgreSQL 17 to loopback port `55439` by default. It does not start
@@ -507,6 +526,8 @@ The source is read-only and disconnected before the local restore begins. Only
 the production project is accepted in this explicit mode. Existing targets are
 never overwritten. The untouched original archive and exact table manifests are
 kept in an ignored, timestamped `.backups` directory.
+For a separate validation snapshot, the production target may instead be the
+empty loopback database `group_planner_production_snapshot_validation`.
 
 Production's `public.users` foreign key to `auth.users` is deliberately omitted
 from the standalone restore. This is recorded in `schema-adjustments.json` and
@@ -525,12 +546,24 @@ The copy contains private profiles, audit history and saved webhook credentials.
 Do not share it or start Discord workers, schedulers or an incompletely converted
 application against it. Restoring data before audit triggers avoids historical
 notification backfill; existing queue entries are preserved, not dispatched.
-Keep this snapshot pristine until a separate working-copy/adoption rehearsal is
-ready. Do not run `prisma migrate deploy` directly against an imported snapshot:
+On Windows, file modes do not restrict inherited ACLs: ensure the backup
+directory is accessible only to intended users before exporting sensitive data.
+Keep this snapshot pristine. Do not run `prisma migrate deploy` directly against an imported snapshot:
 its application schema is populated but has no Prisma migration metadata.
 The mirror check also reads every copied profile, group and membership through
 the Prisma services, enforcing read-only database connections and removing
 Supabase credentials from the check process.
+
+On 2026-11-16, a separate local `group_planner` working database was restored
+from the saved production archive, not from a live source. Before migration all
+58 tables matched its saved manifest. After baseline adoption and standalone
+migrations, 57 data tables matched after excluding newly added columns, all 88
+original migration-history entries remained, and the current Prisma model
+matched. Read-only standalone services checked 15 profiles, one group and 14
+membership permission snapshots. This is snapshot-specific evidence, not a
+general production-adoption procedure: validate schema and SQL objects before
+marking any future imported baseline as applied. The working copy contains
+private data and saved destinations; do not enable jobs or delivery against it.
 
 The checked-in Prisma baseline contains schema only, including existing SQL
 functions, triggers, constraints and RLS policies that Prisma cannot generate.
@@ -547,40 +580,146 @@ Keep `APP_DATA_BACKEND` unset on current deployments. Do not start a mixed
 standalone/Supabase application or switch production flags until all runtime
 paths, storage migration and interactive OAuth validation have passed.
 
-#### Standalone group icons (MinIO)
+#### Standalone group icons (Garage)
 
 Standalone group-icon uploads use a private S3-compatible bucket, served back
-through the app so browsers never receive object-store credentials. An optional
-Compose overlay runs MinIO when the `standalone` profile is enabled:
+through the app so browsers never receive object-store credentials. The local
+Garage overlay uses one node and pinned image, with separate persistent metadata
+and data volumes. A single node has no redundancy and is not a production
+storage or backup design.
+
+Initialize a **new, empty** local Garage instance once, before starting the
+app. The commands below use the same Compose project as the combined stack.
+Do not run the layout, bucket or key creation commands again against an existing
+instance; retain the generated secret and both volumes for restart and recovery.
+
+1. Generate a unique RPC secret in the ignored `.env.garage` file. Do not
+   overwrite an existing secret or share it:
+
+   ```powershell
+   node -e "require('fs').writeFileSync('.env.garage', 'GARAGE_RPC_SECRET=' + require('crypto').randomBytes(32).toString('hex') + '\n', {flag:'wx', mode:0o600})"
+   ```
+
+2. Start only Garage and inspect its node ID:
+
+   ```powershell
+   docker compose -p guild-planner-stack -f docker-compose.garage.yml up -d
+   docker compose -p guild-planner-stack -f docker-compose.garage.yml exec -T garage /garage status
+   ```
+
+3. Use the displayed node ID in the following commands. The key creation
+   command displays a secret: save it securely and do not publish terminal logs.
+   The application key is granted read and write, **not bucket ownership**.
+
+   ```powershell
+   $garage = @('compose', '-p', 'guild-planner-stack', '-f', 'docker-compose.garage.yml', 'exec', '-T', 'garage', '/garage')
+   $nodeId = 'REPLACE_WITH_NODE_ID'
+   docker @garage layout assign -z local -c 1G $nodeId
+   docker @garage layout apply --version 1
+   docker @garage bucket create group-icons
+   docker @garage key create group-icons-app
+   docker @garage bucket allow --read --write group-icons --key group-icons-app
+   ```
+
+4. Put the key ID and secret into the ignored `.env.stack` file as
+   `S3_ACCESS_KEY` and `S3_SECRET_KEY`; use `S3_ENDPOINT=http://garage:3900`,
+   `S3_REGION=garage` and `S3_BUCKET=group-icons`. For host-side tools use
+   `http://127.0.0.1:3900` instead. Keep RPC and application credentials private.
+   The S3 port is bound to loopback; the admin API is not enabled.
+
+The local storage regression can be run with a separate ignored
+`.env.garage-client` containing those five S3 settings and the loopback
+endpoint:
 
 ```powershell
-Copy-Item .env.minio.example .env.minio
-# Replace all example credentials in .env.minio with unique, strong secrets.
-# Set matching S3_ACCESS_KEY and S3_SECRET_KEY in .env.local.
-# Set S3_ENDPOINT=http://minio:9000, S3_REGION=us-east-1,
-# and S3_BUCKET=group-icons in .env.local.
-docker compose -f docker-compose.yml -f docker-compose.minio.yml --profile standalone up -d --build
+$env:GP_GARAGE_TESTS = '1'
+try {
+    node --env-file=.env.garage-client --import tsx --test scripts\__tests__\garage-storage.test.mts
+} finally {
+    Remove-Item Env:\GP_GARAGE_TESTS
+}
 ```
 
-For the app to use standalone uploads, configure its local environment for the
-standalone PostgreSQL/Auth.js path (`APP_DATA_BACKEND=postgres`,
-`AUTH_STACK=v2` and `NEXT_PUBLIC_AUTH_STACK=v2`) as described above; do not
-change those flags on current deployments.
+For externally managed S3-compatible storage, configure the same five settings
+with a bucket-scoped account. Test compatibility and restore procedures before
+deployment. The MinIO Compose option has been removed because upstream
+container images are no longer published. Garage requires the separate
+exclusive-writer destination import mode described in the
+[exit plan](./docs/SUPABASE_EXIT_PLAN.md#portable-icon-transfer-workflow);
+the generic importer still rejects its conditional-write behavior. Garage is not
+approved for production until its remaining recovery and monitoring gates pass.
 
-The MinIO API and console are bound to loopback ports 9000 and 9001. MinIO data
-persists in the `minio_data` volume. The one-shot initializer creates the
-private `group-icons` bucket and a bucket-scoped application credential; the
-application credential may read, write and delete objects only in that bucket.
-For deployments with an externally managed MinIO/S3 service, configure
-`S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY`
-with a bucket-scoped account instead. Pin the MinIO and MinIO Client image
-versions with `MINIO_IMAGE` and `MINIO_MC_IMAGE` in Compose's interpolation
-environment (for example, the project `.env` file) when deploying.
+For read-only monitoring of an HTTPS S3-compatible endpoint, configure the
+S3 settings and trusted CA as appropriate, and set `S3_HEALTHCHECK_KEY` to an
+existing private object readable by the application credential. Then run:
+
+```powershell
+node scripts\check-storage-readiness.mts
+```
+
+`STORAGE_CERT_MIN_DAYS` defaults to 30. A nonzero exit must trigger an external
+alert; the command does not schedule itself. It checks the live TLS certificate,
+authenticated HEAD and anonymous HEAD and GET denial, not writes, all bucket
+policies, capacity or backup freshness. The local Garage overlay exposes HTTP
+and needs a separately configured HTTPS endpoint for this check.
+
+For the disposable recovery rehearsal and separate backup and Garage capacity
+checks, see the [exit plan](./docs/SUPABASE_EXIT_PLAN.md#disposable-recovery-and-monitoring-rehearsal).
+These checks do not schedule themselves or send alerts.
 
 Uploads are limited to 5 MB and JPEG, PNG, GIF or WebP content. Existing
 `group_icon_url` values that still point to Supabase Storage remain unchanged;
 copy existing objects to the standalone bucket before disabling the legacy
 storage service.
+
+To migrate legacy icons, copy [.env.icon-migration.example](./.env.icon-migration.example)
+to `.env.icon-migration`, then set the source project, Supabase public anon key,
+local working database URL, disposable validation database URL, and matching
+Garage application credentials. The source icon bucket is public, so the export
+needs no service-role key. The staged transfer creates a private, checksummed
+bundle without recording full legacy icon URLs. Review the export, run the
+read-only target plan, then explicitly import only into a disposable
+validation database:
+
+Provision or refresh the disposable validation database first with the guarded
+standalone checker; it never writes to the production mirror:
+
+```powershell
+node --env-file=.env.rehearsal scripts/check-standalone.mts
+```
+
+Then use a new bundle directory name for each export:
+
+```powershell
+node --env-file=.env.icon-migration --import tsx scripts/transfer-group-icons.mts --export .backups\icon-transfer-unique-name
+node --env-file=.env.icon-migration --import tsx scripts/transfer-group-icons.mts --plan .backups\icon-transfer-unique-name
+$env:GROUP_ICON_MIGRATION_TARGET = 'local'
+node --env-file=.env.icon-migration --import tsx scripts/transfer-group-icons.mts --import .backups\icon-transfer-unique-name
+Remove-Item Env:\GROUP_ICON_MIGRATION_TARGET
+```
+
+The export reads icon references from the local database snapshot and downloads
+only from the explicitly selected development or production public Supabase
+bucket. It writes a manifest with per-object checksums, content types and URL
+hashes; legacy URLs themselves are not copied into the bundle. Import verifies
+the entire bundle and exact group-icon inventory before writing, verifies every
+uploaded object by reading it back, and conditionally updates references. It
+can be rerun safely: already-imported references are verified, and an uncertain
+database update retains the deterministic object key for reconciliation.
+The importer accepts only `group_planner_rehearsal_validation`, the separate
+`group_planner_icon_transfer_validation`, or the dedicated
+`group_planner_production_rehearsal_validation` or
+`group_planner_production_snapshot_working` database and a local S3 endpoint.
+It never writes to Supabase or the pristine production mirror or validation
+snapshot. A separate destination importer has additional review and safety
+checks; provider-specific validation remains outstanding. The current Garage
+image fails its conditional-write preflight. See the
+[exit plan](docs/SUPABASE_EXIT_PLAN.md#portable-icon-transfer-workflow) before
+using it. Keep the source key out of `.env.stack`.
+
+The earlier `migrate-group-icons.mts` dry-run/apply command remains local-only
+for compatibility. Prefer the staged transfer for rehearsals because it
+finishes source reads and writes a protected bundle before destination writes.
 
 The standalone profile GET/PATCH, public group listing, signed-in group lookup
 and permission endpoint now use PostgreSQL services. Profile writes target only
@@ -810,7 +949,10 @@ yarn test:coverage
 * [TESTING\_ROADMAP.md](./docs/TESTING_ROADMAP.md) - Testing improvement plan
 * [TESTING\_QUICK\_REFERENCE.md](./docs/TESTING_QUICK_REFERENCE.md) - Quick checklist for developers
 
-**Current Coverage**: 133 tests passing with 100% coverage on tested modules (permissions 30, utils 9, gameValidation 8, auth 42, usePermissions hook 40)
+**Latest readiness validation (2026-11-15)**: All 151 Jest suites pass (877 tests),
+alongside the full TypeScript check, ESLint and production build. Real PostgreSQL
+regression checks also pass against a disposable local validation database.
+Coverage was not collected in this run; passing tests do not imply 100% coverage.
 
 ### For AI Agents & Contributors
 

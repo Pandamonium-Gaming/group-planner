@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { NextRequest } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { GET, POST } from '@/app/api/group/builds/route';
@@ -5,9 +6,11 @@ import { MemberRequestError } from '../member-request';
 import { mutateStandaloneBuild, readStandaloneBuilds } from '../build-service';
 
 jest.mock('next/server', () => ({
+  ...jest.requireActual('next/server'),
   NextResponse: { json: (body: unknown, init?: ResponseInit) => ({ status: init?.status ?? 200, json: async () => body }) },
 }));
 jest.mock('@/auth', () => ({ auth: jest.fn() }));
+jest.mock('@/lib/authStack', () => ({ getServerAuthStack: () => 'v2' }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
 jest.mock('../build-service', () => ({ mutateStandaloneBuild: jest.fn(), readStandaloneBuilds: jest.fn() }));
 const { auth } = jest.requireMock('@/auth') as { auth: jest.Mock };
@@ -17,11 +20,10 @@ const originalBackend = process.env.APP_DATA_BACKEND;
 const originalSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const originalSupabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-const request = (body: unknown = {}, query = '', badJson = false) => ({
-  url: `http://localhost/api/group/builds${query}`,
-  nextUrl: new URL(`http://localhost/api/group/builds${query}`),
-  json: async () => { if (badJson) throw new SyntaxError('Bad JSON'); return body; },
-}) as NextRequest;
+const request = (body: unknown = {}, query = '', badJson = false) => new NextRequest(
+  `http://localhost/api/group/builds${query}`,
+  { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: badJson ? '{' : JSON.stringify(body) },
+);
 
 beforeEach(() => {
   jest.resetAllMocks();

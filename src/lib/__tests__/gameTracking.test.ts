@@ -1,42 +1,51 @@
-import { addUserGame } from '../gameTracking';
-import { getClientAuthStack } from '../authStack';
-import { supabase } from '../supabase';
+import { addUserGame, getUserGames, getUserGroupsForGame } from '../gameTracking';
+import { apiFetch } from '../apiFetch';
 
-jest.mock('../authStack', () => ({ getClientAuthStack: jest.fn() }));
-jest.mock('../supabase', () => ({
-  supabase: { from: jest.fn() },
-}));
+jest.mock('../apiFetch', () => ({ apiFetch: jest.fn() }));
+
+function response(payload: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => payload,
+  } as Response;
+}
 
 beforeEach(() => {
   jest.clearAllMocks();
-  global.fetch = jest.fn().mockResolvedValue({ ok: true }) as never;
+  jest.mocked(apiFetch).mockResolvedValue(response({ success: true }));
 });
 
-it('uses the authenticated app API for standalone game tracking', async () => {
-  jest.mocked(getClientAuthStack).mockReturnValue('v2');
-  await addUserGame('ignored-client-user', 'wowforever');
-  expect(global.fetch).toHaveBeenCalledWith('/api/me/games', expect.objectContaining({
+it('tracks a game through the authenticated app API without accepting a client user id', async () => {
+  await addUserGame('wowforever');
+  expect(apiFetch).toHaveBeenCalledWith('/api/me/games', expect.objectContaining({
     method: 'POST',
-    credentials: 'include',
     body: JSON.stringify({ game: 'wowforever' }),
   }));
-  expect(supabase.from).not.toHaveBeenCalled();
 });
 
-it('retains the Supabase upsert for v1', async () => {
-  jest.mocked(getClientAuthStack).mockReturnValue('v1');
-  const upsert = jest.fn().mockResolvedValue({ error: null });
-  jest.mocked(supabase.from).mockReturnValue({ upsert } as never);
-  await addUserGame('legacy-user', 'aoc');
-  expect(upsert).toHaveBeenCalledWith({ user_id: 'legacy-user', game: 'aoc' }, { onConflict: 'user_id,game' });
-  expect(global.fetch).not.toHaveBeenCalled();
+it('loads tracked games through the authenticated app API', async () => {
+  jest.mocked(apiFetch).mockResolvedValueOnce(response({ games: ['wowforever'] }));
+  await expect(getUserGames()).resolves.toEqual(['wowforever']);
+  expect(apiFetch).toHaveBeenCalledWith('/api/me/games');
 });
 
-it('surfaces API write failures without falling back to Supabase', async () => {
-  jest.mocked(getClientAuthStack).mockReturnValue('v2');
-  global.fetch = jest.fn().mockResolvedValue({
-    ok: false, status: 500, json: async () => ({ error: 'Failed to track selected game' }),
-  }) as never;
-  await expect(addUserGame('ignored-client-user', 'aoc')).rejects.toThrow('Failed to track selected game');
-  expect(supabase.from).not.toHaveBeenCalled();
+it('loads approved groups through the API and filters them by game', async () => {
+  jest.mocked(apiFetch).mockResolvedValueOnce(response({
+    groups: [
+      { id: 'group-1', game: 'wowforever' },
+      { id: 'group-2', game: 'aoc' },
+    ],
+  }));
+  await expect(getUserGroupsForGame('wowforever')).resolves.toEqual([
+    { id: 'group-1', game: 'wowforever' },
+  ]);
+  expect(apiFetch).toHaveBeenCalledWith('/api/groups/mine');
+});
+
+it('surfaces API failures instead of returning empty results', async () => {
+  jest.mocked(apiFetch).mockResolvedValue(response({ error: 'API unavailable' }, 500));
+  await expect(addUserGame('aoc')).rejects.toThrow('API unavailable');
+  await expect(getUserGames()).rejects.toThrow('API unavailable');
+  await expect(getUserGroupsForGame('aoc')).rejects.toThrow('API unavailable');
 });

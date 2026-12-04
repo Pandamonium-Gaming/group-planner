@@ -2,11 +2,10 @@
 
 import React, { useEffect, useState } from 'react';
 import { Webhook, Bell, BellOff, Check, AlertCircle, Loader2 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
 import { testDiscordWebhook } from '@/lib/discord';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { getClientAuthStack } from '@/lib/authStack';
 import { readGroupSettingsFields } from '@/lib/groupSettings';
+import { apiFetch } from '@/lib/apiFetch';
 
 interface GroupDiscordSettingsProps {
   groupId: string;
@@ -35,26 +34,12 @@ export function GroupDiscordSettings({
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const { t } = useLanguage();
-  const canUseV2Api = getClientAuthStack() === 'v2';
-  const [settingsReady, setSettingsReady] = useState(!canUseV2Api);
+  const [settingsReady, setSettingsReady] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
 
-    const syncFromProps = () => {
-      if (!isMounted) return;
-      setWebhookUrl(currentWebhookUrl);
-      setWelcomeWebhookUrl(currentWelcomeWebhookUrl);
-      setEventsEnabled(notifyOnEvents);
-      setAnnouncementsEnabled(notifyOnAnnouncements);
-    };
-
     async function refreshFromApi() {
-      if (!canUseV2Api) {
-        syncFromProps();
-        return;
-      }
-
       setSettingsReady(false);
       setError(null);
       setWebhookUrl('');
@@ -89,7 +74,6 @@ export function GroupDiscordSettings({
       isMounted = false;
     };
   }, [
-    canUseV2Api,
     currentWebhookUrl,
     currentWelcomeWebhookUrl,
     groupId,
@@ -118,8 +102,7 @@ export function GroupDiscordSettings({
         notify_on_announcements: announcementsEnabled,
       };
 
-      if (canUseV2Api) {
-        const response = await fetch('/api/group/settings', {
+      const response = await apiFetch('/api/group/settings', {
           method: 'POST',
           credentials: 'include',
           headers: {
@@ -130,19 +113,11 @@ export function GroupDiscordSettings({
             group_id: groupId,
             changes: updateData,
           }),
-        });
+      });
 
-        if (!response.ok) {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          throw new Error(payload.details || payload.error || `Failed to save settings (${response.status})`);
-        }
-      } else {
-        const { error: updateError } = await supabase
-          .from('groups')
-          .update(updateData)
-          .eq('id', groupId);
-
-        if (updateError) throw updateError;
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        throw new Error(payload.details || payload.error || `Failed to save settings (${response.status})`);
       }
 
       setSaved(true);

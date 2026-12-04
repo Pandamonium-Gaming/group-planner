@@ -137,6 +137,16 @@
     "failed": "Character transfer failed.",
     "tooLarge": "Choose a JSON file smaller than 2 MB."
   },
+  "classOverview": {
+    "title": "Classes",
+    "description": "See your group's class spread and find characters of each class.",
+    "archetypes": "Grouped by primary archetype, with combined classes shown for each character.",
+    "covered": "{{covered}} / {{total}} classes represented",
+    "characters": "{{count}} characters",
+    "share": "{{count}} ({{percent}})",
+    "noCoverage": "No characters of this class in the current filter.",
+    "unsupported": "This game does not track classes."
+  },
   "professionOverview": {
     "title": "Professions",
     "description": "Find your group's crafters and gatherers at a glance.",
@@ -226,6 +236,8 @@
     "more": "More"
   },
   "auth": {
+    "sessionUnavailable": "Unable to verify your sign-in",
+    "sessionUnavailableDescription": "We couldn't check your saved session. Retry the connection before signing in again.",
     "signInWithDiscord": "Sign in with Discord",
     "signingIn": "Signing in...",
     "signInDescription": "Sign in with your Discord account to manage your group's profession matrix, create events, and organise parties.",
@@ -288,6 +300,7 @@
     "allGamesEnabled": "All available games are already enabled."
   },
   "character": {
+    "guildRank": "Guild rank",
     "owner": "Owner",
     "ownerUnknown": "Owner not available",
     "unclaimed": "Unclaimed",
@@ -312,7 +325,39 @@
     "novice": "Novice",
     "linkToMain": "Link to Main Character"
   },
+  "wowSkills": {
+    "title": "Skills",
+    "secondaryTitle": "Secondary professions",
+    "otherTitle": "Other skills",
+    "help": "Select the skills you want to record. These do not use primary profession slots. Record the trained rank separately; leave unknown values blank.",
+    "otherHelp": "Add class, weapon, defence or riding skills using their in-game names. No class restrictions or ranks are assumed.",
+    "cooking": "Cooking",
+    "firstAid": "First Aid",
+    "fishing": "Fishing",
+    "rank": "Trained rank",
+    "current": "Current skill",
+    "max": "Maximum skill",
+    "progress": "Current / maximum skill",
+    "unknown": "?",
+    "name": "Skill name",
+    "category": "Skill category",
+    "entry": "Skill {number}",
+    "add": "Add other skill",
+    "remove": "Remove skill",
+    "noneRecorded": "No skills recorded.",
+    "invalid": "Check skill names, categories and ranks. Names must be unique and must not be primary professions. Skill values must be non-negative whole numbers, with current skill no higher than the maximum.",
+    "categories": {
+      "secondary": "Secondary profession",
+      "class": "Class skill",
+      "weapon": "Weapon skill",
+      "defence": "Defence skill",
+      "riding": "Riding"
+    }
+  },
   "wowForever": {
+    "eventRoles": {
+      "healer": "Healer"
+    },
     "invalidEventType": "Choose an event type available for this game.",
     "legacyEventType": "This existing event uses a legacy type. It is retained unless you choose a new type.",
     "eventTypes": {
@@ -817,6 +862,12 @@
   "bank": {
     "title": "Group Bank",
     "gold": "Gold",
+    "goldShort": "g",
+    "silver": "Silver",
+    "silverShort": "s",
+    "copper": "Copper",
+    "copperShort": "c",
+    "errorInsufficientGold": "Insufficient money in bank",
     "inventory": "Inventory",
     "transactions": "Transactions",
     "requests": "Requests",

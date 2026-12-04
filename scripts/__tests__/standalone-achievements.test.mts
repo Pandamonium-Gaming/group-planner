@@ -42,7 +42,7 @@ test('standalone achievements enforce group roles and calculate/update progress 
         category: 'guild', requirement_type: 'member_count', requirement_value: 3, is_hidden: false, points: 10, sort_order: 0 },
       ...(['grandmaster_count', 'gathering_journeyman_all', 'gathering_grandmaster_all'] as const).map((requirement_type, index) => ({
         id: professionDefinitionIds[index], name: `${requirement_type} ${definitionId}`, description: 'Check relational profession ranks',
-        category: 'guild', requirement_type, requirement_value: 1, is_hidden: false, points: 10, sort_order: index + 1,
+        category: 'guild' as const, requirement_type, requirement_value: 1, is_hidden: false, points: 10, sort_order: index + 1,
       })),
     ] });
     await database.members.createMany({ data: [

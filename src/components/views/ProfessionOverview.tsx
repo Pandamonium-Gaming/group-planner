@@ -1,5 +1,7 @@
 'use client';
 
+import { GuildRankBadge } from '@/components/characters/GuildRankBadge';
+
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { Hammer, Users, CheckCircle2 } from 'lucide-react';
@@ -8,6 +10,7 @@ import { getProfessionCoverage, type ProfessionCharacterFilter } from '@/lib/pro
 import { RANK_COLORS, RANK_NAMES, type CharacterWithProfessions } from '@/lib/types';
 import { getWowForeverFaction } from '@/games/wowforever/config';
 import { WowClassIcon, WowFactionIcon } from '@/components/game-specific/WowCharacterIcons';
+import { WowSkillRankBadge, WowSkillProgress } from '@/components/characters/WowSkillDisplay';
 
 export function ProfessionOverview({ characters, gameSlug, groupSlug }: {
   characters: CharacterWithProfessions[];
@@ -72,31 +75,56 @@ export function ProfessionOverview({ characters, gameSlug, groupSlug }: {
                 <p className="p-4 text-sm text-slate-500">{t('professionOverview.noCoverage')}</p>
               ) : (
                 <ul className="divide-y divide-slate-800/70">
-                  {profession.characters.map(({ character, rank, wowRank }) => {
+                  {profession.characters.map(({ character, rank, wowRank, wowSkill }) => {
                     const faction = gameSlug === 'wowforever'
                       ? getWowForeverFaction(character.wow_race || '', character.wow_class || '', character.wow_faction)
                       : null;
+                    const rankLabel = gameSlug === 'wowforever'
+                      ? t(wowRank ? `wowForever.professionRanks.${wowRank}` : 'wowForever.rankNotRecorded')
+                      : rank ? t(`character.${RANK_NAMES[rank].toLowerCase()}`) : null;
+                    const rankColors = rank ? RANK_COLORS[rank] : null;
                     return (
-                      <li key={character.id} className="flex items-center gap-2 p-3">
-                        {gameSlug === 'wowforever' && character.wow_class && <WowClassIcon classId={character.wow_class} />}
-                        {faction && <WowFactionIcon faction={faction} />}
-                        <Link href={`/${groupSlug}/${gameSlug}/characters`}
-                          className="min-w-0 flex-1 truncate text-sm text-slate-200 hover:text-indigo-300" title={character.name}>
-                          {character.name}
-                        </Link>
-                        <span className="max-w-24 truncate text-xs text-slate-400" title={t('character.owner')}>
-                          {character.user_id
-                            ? character.owner?.display_name || character.owner?.discord_username || t('character.ownerUnknown')
-                            : t('character.unclaimed')}
-                        </span>
-                        {rank && <span className={`text-xs ${RANK_COLORS[rank].text}`}>{t(`character.${RANK_NAMES[rank].toLowerCase()}`)}</span>}
-                        {gameSlug === 'wowforever' && <span className="text-xs text-indigo-200">
-                          {t(wowRank ? `wowForever.professionRanks.${wowRank}` : 'wowForever.rankNotRecorded')}
-                        </span>}
-                        <span className={`rounded px-2 py-0.5 text-xs ${character.is_main
-                          ? 'bg-amber-400/10 text-amber-300' : 'bg-slate-800 text-slate-400'}`}>
-                          {t(`professionOverview.${character.is_main ? 'mainLabel' : 'altLabel'}`)}
-                        </span>
+                      <li key={character.id} className="flex items-start gap-3 p-3">
+                        {gameSlug === 'wowforever' && (character.wow_class || faction) && (
+                          <div className="flex shrink-0 gap-1.5">
+                            {character.wow_class && <WowClassIcon classId={character.wow_class} />}
+                            {faction && <WowFactionIcon faction={faction} />}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <Link href={`/${groupSlug}/${gameSlug}/characters#character-${character.id}`}
+                              className="min-w-0 flex-1 text-sm font-medium text-slate-200 [overflow-wrap:anywhere] hover:text-indigo-300"
+                              title={character.name}>
+                              {character.name}
+                            </Link>
+                            <span className={`shrink-0 rounded px-2 py-0.5 text-xs ${character.is_main
+                              ? 'bg-amber-400/10 text-amber-300' : 'bg-slate-800 text-slate-400'}`}>
+                              {t(`professionOverview.${character.is_main ? 'mainLabel' : 'altLabel'}`)}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="min-w-0 max-w-full text-xs text-slate-400 [overflow-wrap:anywhere]"
+                              title={t('character.owner')}>
+                              <span className="sr-only">{t('character.owner')}: </span>
+                              {character.user_id
+                                ? character.owner?.display_name || character.owner?.discord_username || t('character.ownerUnknown')
+                                : t('character.unclaimed')}
+                            </span>
+                            <GuildRankBadge characterId={character.id} />
+                            {gameSlug === 'wowforever' ? <WowSkillRankBadge rank={wowRank} /> : rankLabel && (
+                              <span title={`${t(profession.labelKey)}: ${rankLabel}`}
+                                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs font-medium ${
+                                  rankColors ? `${rankColors.text} ${rankColors.border} ${rankColors.bg}`
+                                    : 'border-slate-700 bg-slate-800/60 text-slate-400'
+                                }`}>
+                                <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
+                                {rankLabel}
+                              </span>
+                            )}
+                            {wowSkill && <WowSkillProgress skill={wowSkill} />}
+                          </div>
+                        </div>
                       </li>
                     );
                   })}

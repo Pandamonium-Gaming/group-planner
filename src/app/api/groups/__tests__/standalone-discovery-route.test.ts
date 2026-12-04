@@ -30,6 +30,7 @@ const originalEnvironment = { ...process.env };
 beforeEach(() => {
   jest.clearAllMocks();
   process.env.APP_DATA_BACKEND = 'postgres';
+  process.env.AUTH_STACK = 'v2';
   delete process.env.NEXT_PUBLIC_SUPABASE_URL;
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   jest.mocked(auth).mockResolvedValue(null);
@@ -141,9 +142,10 @@ it.each(['x', 'x'.repeat(81)])('rejects invalid public group search lengths', as
 it('lists approved groups for the signed-in user from PostgreSQL only', async () => {
   jest.mocked(auth).mockResolvedValue({ user: { id: 'local-user', discordId: null }, expires: '2099-01-01' });
   jest.mocked(listStandaloneUserGroups).mockResolvedValue([{
-    id: 'group-1', slug: 'example', name: 'Example', role: 'member', isCreator: false, group_icon_url: null,
+    id: 'group-1', slug: 'example', name: 'Example', game: 'wowforever',
+    role: 'member', isCreator: false, group_icon_url: null,
   }]);
-  const response = await getMine();
+  const response = await getMine(request());
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ groups: [{ slug: 'example', role: 'member' }] });
   expect(listStandaloneUserGroups).toHaveBeenCalledWith('local-user');
@@ -151,12 +153,12 @@ it('lists approved groups for the signed-in user from PostgreSQL only', async ()
 });
 
 it('rejects anonymous user group listings and reports local lookup failures', async () => {
-  expect((await getMine()).status).toBe(401);
+  expect((await getMine(request())).status).toBe(401);
   jest.mocked(auth).mockResolvedValue({ user: { id: 'local-user', discordId: null }, expires: '2099-01-01' });
   const log = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {
     jest.mocked(listStandaloneUserGroups).mockRejectedValueOnce(new Error('Local database unavailable'));
-    expect((await getMine()).status).toBe(500);
+    expect((await getMine(request())).status).toBe(500);
     expect(log).toHaveBeenCalled();
     expect(createClient).not.toHaveBeenCalled();
   } finally { log.mockRestore(); }

@@ -9,7 +9,7 @@ const partyFields = new Set([
 ]);
 const partyRoles = new Set<PartyRole>(['tank', 'cleric', 'bard', 'ranged_dps', 'melee_dps']);
 
-function validatePartyChanges(input: Record<string, unknown>, allowPartial: boolean) {
+export function validatePartyChanges(input: Record<string, unknown>, allowPartial: boolean) {
   const keys = Object.keys(input);
   if (!keys.length || keys.some(key => !partyFields.has(key))) {
     throw new MemberRequestError(400, 'Invalid party fields');
@@ -46,7 +46,7 @@ async function permissionsFor(tx: Parameters<typeof getGroupPermissionsSnapshot>
   return snapshot.permissions;
 }
 
-function canEdit(createdBy: string | null, userId: string, permissions: string[]) {
+export function canEdit(createdBy: string | null, userId: string, permissions: string[]) {
   return (createdBy === userId && permissions.includes('parties_edit_own')) || permissions.includes('parties_edit_any');
 }
 

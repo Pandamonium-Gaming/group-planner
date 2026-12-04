@@ -126,6 +126,7 @@ export type EventRole = 'tank' | 'cleric' | 'bard' | 'ranged_dps' | 'melee_dps';
 // Role display config
 export const EVENT_ROLES: Record<EventRole, {
   name: string;
+  nameKey?: string;
   icon: string;
   color: string;
 }> = {
@@ -137,13 +138,59 @@ export const EVENT_ROLES: Record<EventRole, {
 };
 
 export const PUBLIC_EVENT_RSVP_SELECT = `
-  id, event_id, user_id, character_id, status, responded_at, waitlisted_at, role,
+  id, event_id, user_id, character_id, status, responded_at, role,
   character:members(id, name, primary_archetype, secondary_archetype, ror_class, wow_class, wow_main_spec),
   user:users(id, display_name)
 `;
 
 export const EVENT_GUEST_RSVP_SELECT =
-  'id, event_id, allied_group_id, guest_name, class_id, role, status, created_at, updated_at, waitlisted_at';
+  'id, event_id, allied_group_id, guest_name, class_id, role, status, created_at, updated_at';
+
+export const EVENT_ROLE_FIELDS = {
+  tank: { min: 'tanks_min', max: 'tanks_max' },
+  cleric: { min: 'clerics_min', max: 'clerics_max' },
+  bard: { min: 'bards_min', max: 'bards_max' },
+  ranged_dps: { min: 'ranged_dps_min', max: 'ranged_dps_max' },
+  melee_dps: { min: 'melee_dps_min', max: 'melee_dps_max' },
+} as const;
+
+export function getEventRolesForGame(gameSlug = 'aoc'): Partial<typeof EVENT_ROLES> {
+  if (gameSlug !== 'wowforever') return EVENT_ROLES;
+
+  // Keep the existing cleric RSVP/requirement fields as WoW's single healer slot.
+  return {
+    tank: EVENT_ROLES.tank,
+    cleric: { ...EVENT_ROLES.cleric, name: 'Healer', nameKey: 'wowForever.eventRoles.healer' },
+    ranged_dps: EVENT_ROLES.ranged_dps,
+    melee_dps: EVENT_ROLES.melee_dps,
+  };
+}
+
+export function getEventRoleForGame(role: EventRole | null, gameSlug?: string): EventRole | null {
+  return gameSlug === 'wowforever' && role === 'bard' ? 'cleric' : role;
+}
+
+export function countEventRoles(
+  rsvps: readonly Pick<EventRsvp, 'role' | 'status'>[],
+  guests: readonly Pick<GuestEventRsvp, 'role' | 'status'>[],
+  gameSlug?: string
+): EventWithRsvps['role_counts'] {
+  const counts: EventWithRsvps['role_counts'] = {
+    tank: { attending: 0, maybe: 0 },
+    cleric: { attending: 0, maybe: 0 },
+    bard: { attending: 0, maybe: 0 },
+    ranged_dps: { attending: 0, maybe: 0 },
+    melee_dps: { attending: 0, maybe: 0 },
+  };
+  for (const signup of [...rsvps, ...guests]) {
+    const role = getEventRoleForGame(signup.role, gameSlug);
+    if (role && Object.prototype.hasOwnProperty.call(counts, role) &&
+      (signup.status === 'attending' || signup.status === 'maybe')) {
+      counts[role][signup.status]++;
+    }
+  }
+  return counts;
+}
 
 // Database types
 export interface Event {
@@ -264,14 +311,9 @@ export function withEventRoster(
   const guests = event.guest_event_rsvps || [];
   const all = [...rsvps, ...guests.map(guest => ({ ...guest, status: guest.status || 'attending' }))];
   const count = (status: RsvpStatus) => all.filter(row => row.status === status).length;
-  const roleCounts = (role: EventRole) => ({
-    attending: all.filter(row => row.role === role && row.status === 'attending').length,
-    maybe: all.filter(row => row.role === role && row.status === 'maybe').length,
-  });
   return { ...event, rsvps, guest_rsvps: guests, user_rsvp: rsvps.find(row => row.user_id === userId) ?? null,
     rsvp_counts: { attending: count('attending'), maybe: count('maybe'), declined: count('declined'), waitlisted: count('waitlisted') },
-    role_counts: { tank: roleCounts('tank'), cleric: roleCounts('cleric'), bard: roleCounts('bard'),
-      ranged_dps: roleCounts('ranged_dps'), melee_dps: roleCounts('melee_dps') } };
+    role_counts: countEventRoles(rsvps, guests.map(guest => ({ ...guest, status: guest.status || 'attending' })), event.game_slug) };
 }
 
 // Common timezones for selection

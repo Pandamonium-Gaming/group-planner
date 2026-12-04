@@ -36,7 +36,10 @@ test('verifies exact table inventory, counts and content rather than counts alon
 test('requires explicit production selection and a separate empty local mirror target', () => {
   const production = source.replace('uphtjyfuuhhekvwtzgon', 'yrwgqjjwmsryhyvybyqe');
   const mirror = target.replace('group_planner_rehearsal', 'group_planner_production_mirror');
+  const snapshot = target.replace('group_planner_rehearsal', 'group_planner_production_snapshot_validation');
   assert.doesNotThrow(() => validateRehearsalUrls(production, mirror, 'production'));
+  assert.doesNotThrow(() => validateRehearsalUrls(production, snapshot, 'production'));
+  assert.throws(() => validateRehearsalUrls(source, snapshot));
   assert.throws(() => validateRehearsalUrls(production, mirror));
   assert.throws(() => validateRehearsalUrls(source, mirror, 'production'));
   assert.throws(() => validateRehearsalUrls(production, target, 'production'));

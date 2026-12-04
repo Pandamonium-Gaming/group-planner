@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { auth } from '@/auth';
 import { roleHasPermission, type GroupRole } from '@/lib/permissions';
 import { EVENT_GUEST_RSVP_SELECT, eventGameAliases, isEventTypeAllowedForGame, normalizeEventGameSlug } from '@/lib/events';
 import { gameNotEnabledResponse, isGameNotEnabledError } from '@/server/game-write-errors';
@@ -8,6 +7,7 @@ import { getDataBackend } from '@/server/data/backend';
 import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 import type { GroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 import { standaloneEventRequest } from '@/server/groups/event-route';
+import { getRequestUser } from '@/server/auth/request-user';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -54,12 +54,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Missing group_id' }, { status: 400 });
   }
 
-  const session = await auth();
-  const userId = session?.user?.id;
-
-  if (!userId) {
+  const user = await getRequestUser(request);
+  if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  const userId = user.id;
 
   const supabaseAdmin = getSupabaseAdmin();
   if (!supabaseAdmin) {
@@ -166,6 +165,12 @@ type EventMutationPayload =
       target_user_id?: string;
     }
   | {
+      action: 'remove_guest_rsvp';
+      group_id: string;
+      event_id: string;
+      guest_id: string;
+    }
+  | {
       action: 'create_announcement';
       group_id: string;
       announcement: Record<string, unknown>;
@@ -184,12 +189,11 @@ type EventMutationPayload =
 
 export async function POST(request: NextRequest) {
   if (getDataBackend() === 'postgres') return standaloneEventRequest(request, true);
-  const session = await auth();
-  const userId = session?.user?.id;
-
-  if (!userId) {
+  const user = await getRequestUser(request);
+  if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  const userId = user.id;
 
   const supabaseAdmin = getSupabaseAdmin();
   if (!supabaseAdmin) {
@@ -316,7 +320,58 @@ export async function POST(request: NextRequest) {
     }
 
     if (payload.action === 'set_rsvp') {
+      if (!roleHasPermission(role, 'events_rsvp')) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      if (!['attending', 'maybe', 'declined'].includes(payload.status)) {
+        return NextResponse.json({ error: 'Invalid RSVP status' }, { status: 400 });
+      }
+      if (payload.role != null && !['tank', 'cleric', 'bard', 'ranged_dps', 'melee_dps'].includes(payload.role)) {
+        return NextResponse.json({ error: 'Invalid event role' }, { status: 400 });
+      }
       const rsvpUserId = payload.target_user_id || userId;
+      if (rsvpUserId !== userId && !roleHasPermission(role, 'events_manage_rsvps')) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      const { data: event, error: eventError } = await supabaseAdmin
+        .from('events')
+        .select('id, game_slug')
+        .eq('id', payload.event_id)
+        .eq('group_id', groupId)
+        .maybeSingle();
+      if (eventError) {
+        return NextResponse.json({ error: 'Failed to load event', details: eventError.message }, { status: 500 });
+      }
+      if (!event) return NextResponse.json({ error: 'Event not found' }, { status: 404 });
+      const { data: targetMembership, error: targetMembershipError } = await supabaseAdmin
+        .from('group_members')
+        .select('id')
+        .eq('group_id', groupId)
+        .eq('user_id', rsvpUserId)
+        .neq('role', 'pending')
+        .maybeSingle();
+      if (targetMembershipError) {
+        return NextResponse.json({ error: 'Failed to verify RSVP membership', details: targetMembershipError.message }, { status: 500 });
+      }
+      if (!targetMembership) {
+        return NextResponse.json({ error: 'Target is not an approved group member' }, { status: 403 });
+      }
+      if (payload.character_id) {
+        const { data: character, error: characterError } = await supabaseAdmin
+          .from('members')
+          .select('id')
+          .eq('id', payload.character_id)
+          .eq('group_id', groupId)
+          .eq('user_id', rsvpUserId)
+          .in('game_slug', eventGameAliases(normalizeEventGameSlug(event.game_slug) || 'aoc'))
+          .maybeSingle();
+        if (characterError) {
+          return NextResponse.json({ error: 'Failed to verify RSVP character', details: characterError.message }, { status: 500 });
+        }
+        if (!character) {
+          return NextResponse.json({ error: 'Character must belong to this member, group and game' }, { status: 400 });
+        }
+      }
       const { error } = await supabaseAdmin
         .from('event_rsvps')
         .upsert(
@@ -336,11 +391,40 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Failed to set RSVP', details: error.message }, { status: 500 });
       }
 
-      return NextResponse.json({ success: true });
+      return NextResponse.json({ success: true, status: payload.status });
     }
 
     if (payload.action === 'remove_rsvp') {
+      if (!roleHasPermission(role, 'events_rsvp')) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
       const rsvpUserId = payload.target_user_id || userId;
+      if (rsvpUserId !== userId && !roleHasPermission(role, 'events_manage_rsvps')) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      const { data: event, error: eventError } = await supabaseAdmin
+        .from('events')
+        .select('id')
+        .eq('id', payload.event_id)
+        .eq('group_id', groupId)
+        .maybeSingle();
+      if (eventError) {
+        return NextResponse.json({ error: 'Failed to load event', details: eventError.message }, { status: 500 });
+      }
+      if (!event) return NextResponse.json({ error: 'Event not found' }, { status: 404 });
+      const { data: targetMembership, error: targetMembershipError } = await supabaseAdmin
+        .from('group_members')
+        .select('id')
+        .eq('group_id', groupId)
+        .eq('user_id', rsvpUserId)
+        .neq('role', 'pending')
+        .maybeSingle();
+      if (targetMembershipError) {
+        return NextResponse.json({ error: 'Failed to verify RSVP membership', details: targetMembershipError.message }, { status: 500 });
+      }
+      if (!targetMembership) {
+        return NextResponse.json({ error: 'Target is not an approved group member' }, { status: 403 });
+      }
       const { error } = await supabaseAdmin
         .from('event_rsvps')
         .delete()
@@ -351,6 +435,32 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Failed to remove RSVP', details: error.message }, { status: 500 });
       }
 
+      return NextResponse.json({ success: true });
+    }
+
+    if (payload.action === 'remove_guest_rsvp') {
+      if (!roleHasPermission(role, 'events_manage_rsvps')) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      const { data: event, error: eventError } = await supabaseAdmin
+        .from('events')
+        .select('id')
+        .eq('id', payload.event_id)
+        .eq('group_id', groupId)
+        .maybeSingle();
+      if (eventError) {
+        return NextResponse.json({ error: 'Failed to load event', details: eventError.message }, { status: 500 });
+      }
+      if (!event) return NextResponse.json({ error: 'Event not found' }, { status: 404 });
+
+      const { error } = await supabaseAdmin
+        .from('guest_event_rsvps')
+        .delete()
+        .eq('id', payload.guest_id)
+        .eq('event_id', payload.event_id);
+      if (error) {
+        return NextResponse.json({ error: 'Failed to remove guest RSVP', details: error.message }, { status: 500 });
+      }
       return NextResponse.json({ success: true });
     }
 

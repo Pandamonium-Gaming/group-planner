@@ -21,6 +21,9 @@ async function run() {
     [resolve(root, 'node_modules', 'prisma', 'build', 'index.js'), 'migrate', 'deploy'],
     ['--import', 'tsx', '--test',
       resolve(root, 'scripts', '__tests__', 'rehearse-postgres.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'migrate-group-icons.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'discord-issuer.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'fetch-subscriber-ships.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-auth.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-discovery.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-members.test.mts'),
@@ -43,8 +46,13 @@ async function run() {
       resolve(root, 'scripts', '__tests__', 'standalone-achievements.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-admin-notifications.test.mts'),
       resolve(root, 'scripts', '__tests__', 'standalone-discord.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'icon-transfer-garage.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'admin-discord-migration.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'guest-class-migration.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'trial-character-migration.test.mts'),
       resolve(root, 'scripts', '__tests__', 'delete-group-game-migration.test.mts'),
       resolve(root, 'scripts', '__tests__', 'loaner-trigger-migration.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'guild-bank-migration.test.mts'),
       resolve(root, 'scripts', '__tests__', 'validate-game-writes-migration.test.mts')],
   ]) {
     const result = spawnSync(process.execPath, args, { cwd: root, env: environment, stdio: 'inherit' });

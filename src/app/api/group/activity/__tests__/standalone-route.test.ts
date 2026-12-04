@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { NextRequest } from 'next/server';
 import { GET, POST } from '../route';
-import { auth } from '@/auth';
+import { getRequestUser } from '@/server/auth/request-user';
 import { getDataBackend } from '@/server/data/backend';
 import {
   acknowledgeStandaloneInactivityAlert,
@@ -12,7 +12,7 @@ import {
 jest.mock('next/server', () => ({
   NextResponse: { json: (body: unknown, init?: ResponseInit) => ({ status: init?.status ?? 200, json: async () => body }) },
 }));
-jest.mock('@/auth', () => ({ auth: jest.fn() }));
+jest.mock('@/server/auth/request-user', () => ({ getRequestUser: jest.fn() }));
 jest.mock('@/server/data/backend', () => ({ getDataBackend: jest.fn() }));
 jest.mock('@/server/groups/activity-service', () => ({
   acknowledgeStandaloneInactivityAlert: jest.fn(),
@@ -20,7 +20,7 @@ jest.mock('@/server/groups/activity-service', () => ({
   readStandaloneActivity: jest.fn(),
 }));
 
-const mockAuth = jest.mocked(auth);
+const mockRequestUser = jest.mocked(getRequestUser);
 const mockBackend = jest.mocked(getDataBackend);
 const mockRead = jest.mocked(readStandaloneActivity);
 const mockLog = jest.mocked(logStandaloneActivity);
@@ -34,7 +34,9 @@ const request = (url = `http://localhost/api/group/activity?group_id=${groupId}`
 beforeEach(() => {
   jest.clearAllMocks();
   mockBackend.mockReturnValue('postgres');
-  mockAuth.mockResolvedValue({ user: { id: 'signed-user' } });
+  mockRequestUser.mockResolvedValue({
+    id: 'signed-user', discordId: null, displayName: null, discordUsername: null, discordAvatar: null,
+  });
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -42,8 +44,16 @@ afterEach(() => jest.restoreAllMocks());
 
 it('uses signed PostgreSQL identity for reads, logging and acknowledgements', async () => {
   mockRead.mockResolvedValue({ summaries: [], alerts: [] });
-  mockLog.mockResolvedValue({ id: 'activity-id' });
-  mockAcknowledge.mockResolvedValue({ id: 'alert-id' });
+  mockLog.mockResolvedValue({
+    id: 'activity-id', group_id: groupId, user_id: 'signed-user', character_id: null,
+    activity_type: 'login', description: null, created_at: null,
+    related_event_id: null, related_siege_id: null, related_caravan_id: null,
+  });
+  mockAcknowledge.mockResolvedValue({
+    id: 'alert-id', group_id: groupId, user_id: 'signed-user', days_inactive: 30,
+    alert_level: 'warning', created_at: null, is_acknowledged: true,
+    acknowledged_by: 'signed-user', acknowledged_at: new Date(),
+  });
   expect((await GET(request())).status).toBe(200);
   expect(mockRead).toHaveBeenCalledWith('signed-user', groupId);
 
@@ -57,10 +67,12 @@ it('uses signed PostgreSQL identity for reads, logging and acknowledgements', as
 });
 
 it('rejects anonymous calls and malformed requests explicitly', async () => {
-  mockAuth.mockResolvedValue(null);
+  mockRequestUser.mockResolvedValue(null);
   expect((await GET(request())).status).toBe(401);
   expect((await POST(request())).status).toBe(401);
-  mockAuth.mockResolvedValue({ user: { id: 'signed-user' } });
+  mockRequestUser.mockResolvedValue({
+    id: 'signed-user', discordId: null, displayName: null, discordUsername: null, discordAvatar: null,
+  });
   expect((await GET(request('http://localhost/api/group/activity'))).status).toBe(400);
   expect((await POST(request('http://localhost/api/group/activity', { action: 'unknown' }))).status).toBe(400);
   const malformed = request('http://localhost/api/group/activity');
@@ -68,10 +80,4 @@ it('rejects anonymous calls and malformed requests explicitly', async () => {
   expect((await POST(malformed)).status).toBe(400);
   mockRead.mockRejectedValue(new Error('database details'));
   expect((await GET(request())).status).toBe(500);
-});
-
-it('does not use the API while the legacy backend is selected', async () => {
-  mockBackend.mockReturnValue('supabase');
-  expect((await GET(request())).status).toBe(501);
-  expect(mockRead).not.toHaveBeenCalled();
 });

@@ -7,13 +7,12 @@ import { Sword, LogOut, User, Shield, Users, Settings, Loader2, Globe } from 'lu
 import { useAuthContext } from '@/components/auth/AuthProvider';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { InlineFooter } from '@/components/layout/Footer';
-import { getUserGroups } from '@/lib/auth';
-import { getClientAuthStack } from '@/lib/authStack';
 
 import { LandingHero } from '@/components/landing/LandingHero';
 import { LandingClanForm } from '@/components/forms/LandingClanForm';
 import { LandingFeatureHighlights } from '@/components/landing/LandingFeatureHighlights';
 import { GameSwitcher } from '@/components/common/GameSwitcher';
+import { apiFetch } from '@/lib/apiFetch';
 
 interface UserClan {
   id: string;
@@ -52,17 +51,13 @@ export default function Home() {
       
       setClansLoading(true);
       try {
-        const clans = getClientAuthStack() === 'v2'
-          ? await (async () => {
-            const response = await fetch('/api/groups/mine', { credentials: 'include', cache: 'no-store' });
-            if (!response.ok) {
-              const payload = (await response.json().catch(() => ({}))) as { error?: string };
-              throw new Error(payload.error || `Failed to load user groups (${response.status})`);
-            }
-            const payload = await response.json() as { groups?: UserClan[] };
-            return payload.groups || [];
-          })()
-          : await getUserGroups(user.id);
+        const response = await apiFetch('/api/groups/mine', { credentials: 'include', cache: 'no-store' });
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => ({}))) as { error?: string };
+          throw new Error(payload.error || `Failed to load user groups (${response.status})`);
+        }
+        const payload = await response.json() as { groups?: UserClan[] };
+        const clans = payload.groups || [];
         setUserClans(clans as UserClan[]);
       } catch (err) {
         console.error('Error fetching user groups:', err);

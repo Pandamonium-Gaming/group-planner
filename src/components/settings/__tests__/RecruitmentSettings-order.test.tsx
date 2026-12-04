@@ -1,59 +1,44 @@
 import React from 'react';
 import { render, waitFor } from '@testing-library/react';
+import { apiFetch } from '@/lib/apiFetch';
 import { supabase } from '@/lib/supabase';
 import { RecruitmentSettings } from '../RecruitmentSettings';
 
-jest.mock('@/lib/authStack', () => ({ getClientAuthStack: () => 'v1' }));
+jest.mock('@/contexts/LanguageContext', () => {
+  const t = (key: string) => key;
+  return { useLanguage: () => ({ t }) };
+});
 jest.mock('@/hooks/usePermissions', () => ({
   usePermissions: () => ({ loading: false, hasPermission: () => true }),
 }));
-jest.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (key: string) => key }) }));
+jest.mock('@/lib/apiFetch', () => ({ apiFetch: jest.fn() }));
 jest.mock('@/lib/supabase', () => ({ supabase: { from: jest.fn() } }));
 
+const mockApiFetch = jest.mocked(apiFetch);
 const mockSupabase = jest.mocked(supabase);
 
-it('orders legacy recruitment applications by creation time and then ID', async () => {
-  const applicationOrders: Array<[string, { ascending?: boolean }]> = [];
-  mockSupabase.from.mockImplementation((table: string) => {
-    if (table === 'groups') {
-      const query = { select: jest.fn(), eq: jest.fn(), single: jest.fn() };
-      query.select.mockReturnValue(query);
-      query.eq.mockReturnValue(query);
-      query.single.mockResolvedValue({
-        data: {
-          is_public: true,
-          recruitment_open: true,
-          approval_required: true,
-          default_role: 'trial',
-          recruitment_message: null,
-          public_description: null,
-        },
-        error: null,
-      });
-      return query as never;
-    }
-
-    const query = {
-      select: jest.fn(),
-      eq: jest.fn(),
-      order: jest.fn(),
-      then: (resolve: (result: { data: unknown[]; error: null }) => unknown) =>
-        Promise.resolve({ data: [], error: null }).then(resolve),
-    };
-    query.select.mockReturnValue(query);
-    query.eq.mockReturnValue(query);
-    query.order.mockImplementation((column: string, options: { ascending?: boolean }) => {
-      applicationOrders.push([column, options]);
-      return query;
-    });
-    return query as never;
-  });
+it('loads the recruitment overview through the application API without direct Supabase access', async () => {
+  mockApiFetch.mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      settings: {
+        is_public: true,
+        recruitment_open: true,
+        approval_required: true,
+        default_role: 'trial',
+        recruitment_message: null,
+        public_description: null,
+      },
+      applications: [],
+    }),
+  } as Response);
 
   render(<RecruitmentSettings groupId="group-one" groupSlug="group-one" />);
 
-  await waitFor(() => expect(applicationOrders).toHaveLength(2));
-  expect(applicationOrders).toEqual([
-    ['created_at', { ascending: false }],
-    ['id', { ascending: true }],
-  ]);
+  await waitFor(() => expect(mockApiFetch).toHaveBeenCalledWith(
+    '/api/group/settings?group_id=group-one&view=recruitment_overview',
+    expect.objectContaining({ method: 'GET', cache: 'no-store' }),
+  ));
+  expect(mockSupabase.from).not.toHaveBeenCalled();
 });

@@ -31,7 +31,7 @@ function validateDate(value: unknown, optional = false): Date | null {
   return date;
 }
 
-function validateEvent(input: Record<string, unknown>, partial: boolean) {
+export function validateEvent(input: Record<string, unknown>, partial: boolean) {
   const keys = Object.keys(input);
   if (!keys.length || keys.some(key => !eventFields.has(key))) {
     throw new MemberRequestError(400, 'Invalid siege fields');

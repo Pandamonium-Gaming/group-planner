@@ -37,7 +37,7 @@ const originalEnv = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env.S3_ENDPOINT = 'http://minio:9000';
+  process.env.S3_ENDPOINT = 'http://object-store:9000';
   process.env.S3_ACCESS_KEY = 'app-key';
   process.env.S3_SECRET_KEY = 'app-secret';
   process.env.S3_BUCKET = 'group-icons';
@@ -74,7 +74,7 @@ it('writes the private object and saves a cache-busted public app URL', async ()
   const result = await putStandaloneGroupIcon('user-1', groupId, png, 'image/png');
 
   expect(S3Client).toHaveBeenCalledWith(expect.objectContaining({
-    endpoint: 'http://minio:9000',
+    endpoint: 'http://object-store:9000',
     forcePathStyle: true,
     credentials: { accessKeyId: 'app-key', secretAccessKey: 'app-secret' },
   }));
@@ -91,15 +91,24 @@ it('writes the private object and saves a cache-busted public app URL', async ()
   expect(result).toEqual({ success: true, url: mockGroupUpdate.mock.calls[0][0].data.group_icon_url });
 });
 
-it('removes an uploaded object if the database reference cannot be saved', async () => {
+it('retains the previous icon after replacing it', async () => {
+  mockGroupFindUnique.mockResolvedValueOnce({ id: groupId, group_icon_url:
+    `/api/group/icons?group_id=${groupId}&v=11111111-1111-4111-8111-111111111111` });
+  mockS3Send.mockResolvedValue({});
+
+  await putStandaloneGroupIcon('user-1', groupId, png, 'image/png');
+  expect(DeleteObjectCommand).not.toHaveBeenCalled();
+  expect(mockS3Send).toHaveBeenCalledTimes(1);
+});
+
+it('retains an uploaded object when the database update outcome is uncertain', async () => {
   const failure = new Error('Database unavailable');
   mockS3Send.mockResolvedValue({});
   mockGroupUpdate.mockRejectedValue(failure);
 
   await expect(putStandaloneGroupIcon('user-1', groupId, png, 'image/png')).rejects.toBe(failure);
-  const uploadedKey = PutObjectCommand.mock.calls[0][0].Key as string;
-  expect(DeleteObjectCommand).toHaveBeenCalledWith({ Bucket: 'group-icons', Key: uploadedKey });
-  expect(mockS3Send).toHaveBeenCalledTimes(2);
+  expect(DeleteObjectCommand).not.toHaveBeenCalled();
+  expect(mockS3Send).toHaveBeenCalledTimes(1);
 });
 
 it('serves only icons recorded as standalone URLs', async () => {

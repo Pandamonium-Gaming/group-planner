@@ -1,5 +1,6 @@
 // TypeScript types for the AoC Group Planner
 import type { WowForeverProfessionRank } from '@/games/wowforever/config';
+import type { WowSkill } from '@/games/wowforever/config/skills';
 
 // Profession tier types
 export type ProfessionTier = 'gathering' | 'processing' | 'crafting';
@@ -123,6 +124,7 @@ export interface Character {
   wow_profession_2?: string | null;
   wow_profession_1_rank?: WowForeverProfessionRank | null;
   wow_profession_2_rank?: WowForeverProfessionRank | null;
+  wow_skills?: WowSkill[];
   subscriber_tier?: 'centurion' | 'imperator' | null;
   subscriber_since?: string | null;
   subscriber_ships_month?: string | null;
@@ -568,11 +570,12 @@ export const RESOURCE_CATEGORY_CONFIG: Record<ResourceCategory, { label: string;
 export interface GuildBank {
   id: string;
   group_id: string;
+  game_slug: string;
   name: string;
   description?: string;
   deposit_min_role: string;
   withdraw_min_role: string;
-  gold_balance: number;
+  gold_balance: number; // Integer copper for WoW Forever; whole gold for Ashes.
   created_at: string;
   updated_at: string;
 }
@@ -580,6 +583,7 @@ export interface GuildBank {
 // Resource catalog item
 export interface ResourceCatalog {
   id: string;
+  game_slug: string;
   name: string;
   category: ResourceCategory;
   subcategory?: string;
@@ -612,7 +616,7 @@ export interface BankTransaction {
   resource_id?: string;
   transaction_type: BankTransactionType;
   quantity: number;
-  gold_amount: number;
+  gold_amount: number; // Signed integer copper for WoW Forever; whole gold for Ashes.
   user_id?: string;
   character_id?: string;
   notes?: string;

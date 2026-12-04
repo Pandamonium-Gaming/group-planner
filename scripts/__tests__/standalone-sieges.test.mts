@@ -57,6 +57,7 @@ test('standalone sieges enforce group permissions, signup ownership and roster s
     });
     if (!created || typeof created !== 'object' || !('id' in created)) throw new Error('Siege creation returned invalid result');
     siegeId = created.id;
+    assert.ok('created_by' in created);
     assert.equal(created.created_by, ownerId);
     assert.equal((await readStandaloneSieges(memberId, groupId)).length, 1);
     await assert.rejects(mutateStandaloneSiege(trialId, {
@@ -69,6 +70,7 @@ test('standalone sieges enforce group permissions, signup ownership and roster s
       action: 'sign_up', group_id: groupId, siege_id: siegeId, character_id: characterId,
       role: 'frontline', note: 'Ready',
     });
+    assert.ok('user_id' in signup);
     assert.equal(signup.user_id, memberId);
     await assert.rejects(mutateStandaloneSiege(ownerId, {
       action: 'withdraw', group_id: groupId, siege_id: siegeId, character_id: characterId,

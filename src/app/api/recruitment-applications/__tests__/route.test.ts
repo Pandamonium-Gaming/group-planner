@@ -1,13 +1,20 @@
 import { POST } from '../route';
-import { submitStandaloneRecruitmentApplication } from '@/server/groups/public-service';
+import {
+  submitLegacyRecruitmentApplication,
+  submitStandaloneRecruitmentApplication,
+} from '@/server/groups/public-service';
 import { MemberRequestError } from '@/server/groups/member-request';
 
 jest.mock('next/server', () => ({
   NextResponse: { json: (body: unknown, init?: ResponseInit) => ({ status: init?.status ?? 200, json: async () => body }) },
 }));
-jest.mock('@/server/groups/public-service', () => ({ submitStandaloneRecruitmentApplication: jest.fn() }));
+jest.mock('@/server/groups/public-service', () => ({
+  submitLegacyRecruitmentApplication: jest.fn(),
+  submitStandaloneRecruitmentApplication: jest.fn(),
+}));
 
 const mockSubmit = jest.mocked(submitStandaloneRecruitmentApplication);
+const mockLegacySubmit = jest.mocked(submitLegacyRecruitmentApplication);
 const originalBackend = process.env.APP_DATA_BACKEND;
 
 function request(payload: unknown, contentLength = '100') {
@@ -34,6 +41,16 @@ it('submits public applications on standalone PostgreSQL', async () => {
   const response = await POST(request({ group_id: 'group-1' }));
   expect(response.status).toBe(201);
   expect(mockSubmit).toHaveBeenCalledWith({ group_id: 'group-1' });
+  expect(mockLegacySubmit).not.toHaveBeenCalled();
+});
+
+it('submits public applications through the legacy backend service', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  mockLegacySubmit.mockResolvedValue({ success: true });
+  const response = await POST(request({ group_id: 'group-1' }));
+  expect(response.status).toBe(201);
+  expect(mockLegacySubmit).toHaveBeenCalledWith({ group_id: 'group-1' });
+  expect(mockSubmit).not.toHaveBeenCalled();
 });
 
 it('returns domain errors and does not fall back when the standalone service fails', async () => {
@@ -47,9 +64,12 @@ it('returns domain errors and does not fall back when the standalone service fai
   expect(mockSubmit).toHaveBeenCalledTimes(2);
 });
 
-it('rejects oversized payloads and stays unavailable on the Supabase backend', async () => {
+it('rejects oversized payloads and dispatches valid legacy requests', async () => {
   expect((await POST(request({}, '40000'))).status).toBe(413);
+  expect(mockSubmit).not.toHaveBeenCalled();
+  expect(mockLegacySubmit).not.toHaveBeenCalled();
   process.env.APP_DATA_BACKEND = 'supabase';
-  expect((await POST(request({}))).status).toBe(501);
+  mockLegacySubmit.mockResolvedValue({ success: true });
+  expect((await POST(request({}))).status).toBe(201);
   expect(mockSubmit).not.toHaveBeenCalled();
 });

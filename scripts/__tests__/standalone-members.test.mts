@@ -10,7 +10,8 @@ test('standalone membership and character transactions use only local PostgreSQL
   if (!connectionString) throw new Error('Standalone test database is required');
   const url = new URL(connectionString);
   assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname));
-  assert.equal(url.pathname, '/group_planner_rehearsal_validation');
+  assert.ok(['/group_planner_rehearsal_validation', '/group_planner_skills_reconcile_20261201'].includes(url.pathname));
+  if (url.pathname === '/group_planner_skills_reconcile_20261201') assert.equal(url.port, '55439');
   assert.equal(url.search, '');
   assert.equal(url.hash, '');
   process.env.APP_DATABASE_URL = connectionString;
@@ -59,6 +60,7 @@ test('standalone membership and character transactions use only local PostgreSQL
       await denied(mutate('member', 'accept_member', { membership_id: application.id }));
       const approval = await mutate('officer', 'accept_member', { membership_id: application.id, game_slug: 'wowforever' });
       assert.ok('welcome' in approval);
+      assert.ok(approval.welcome);
       if ('welcome' in approval) {
         assert.equal(approval.welcome.groupId, groupId);
         assert.equal(approval.welcome.membershipId, application.id);
@@ -79,6 +81,22 @@ test('standalone membership and character transactions use only local PostgreSQL
     const memberCharacter = await create('member', { is_main: true });
     const trialCharacter = await create('trial');
     const adminCharacter = await create('admin');
+    await t.test('WoW skills are validated, persisted and returned without erasing omitted updates', async () => {
+      const skills = [{ name: 'Cooking', category: 'secondary', rank: 'expert', current: 200, max: 225 }];
+      const character = await create('member', { wow_race: 'Human', wow_class: 'mage',
+        wow_main_spec: 'Fire', wow_faction: 'Alliance', wow_skills: skills }, 'wowforever');
+      const roster = await readStandaloneMembers(users.member, { groupId, gameSlug: 'wowforever' });
+      const row = roster.members?.find(item => item.id === character.id);
+      assert.ok(row && 'wow_skills' in row);
+      assert.deepEqual(row.wow_skills, skills);
+      await mutate('member', 'update_character', { character_id: character.id, changes: { name: 'Updated WoW character' } });
+      assert.deepEqual((await database.members.findUniqueOrThrow({ where: { id: character.id } })).wow_skills, skills);
+      await denied(mutate('member', 'update_character', { character_id: character.id,
+        changes: { wow_skills: [{ ...skills[0], current: 226 }] } }), 400);
+      await denied(create('member', { wow_skills: skills }, 'aoc'), 400);
+      await mutate('member', 'update_character', { character_id: character.id, changes: { wow_skills: [] } });
+      assert.deepEqual((await database.members.findUniqueOrThrow({ where: { id: character.id } })).wow_skills, []);
+    });
     await t.test('effective permission grants and denials are enforced without allowing ownership spoofing', async () => {
       await denied(create('member', { user_id: users.admin }));
       await denied(mutate('pending', 'create_character', { character: { name: 'Denied' } }));

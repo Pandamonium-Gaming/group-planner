@@ -4,9 +4,8 @@ import { Skeleton } from '@/components/ui/Skeleton';
 
 import React, { useState, useEffect } from 'react';
 import { UserPlus, Save, Loader2, Check } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiFetch';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { getClientAuthStack } from '@/lib/authStack';
 import { readGroupSettingsFields } from '@/lib/groupSettings';
 
 interface GameRecruitmentSettingsProps {
@@ -25,8 +24,7 @@ export function GameRecruitmentSettings({ groupId, gameSlug }: GameRecruitmentSe
   const [localLoading, setLocalLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const canManageRecruitment = hasPermission('recruitment_manage');
-  const canUseV2Api = getClientAuthStack() === 'v2';
-  const [settingsReady, setSettingsReady] = useState(!canUseV2Api);
+  const [settingsReady, setSettingsReady] = useState(false);
 
   // Map game slug to column names
   const getColumnNames = () => {
@@ -58,42 +56,24 @@ export function GameRecruitmentSettings({ groupId, gameSlug }: GameRecruitmentSe
       setError(null);
       setLocalLoading(true);
       setSaved(false);
-      if (canUseV2Api) {
-        setSettingsReady(false);
-        setRecruitmentOpen(false);
-        setRecruitmentMessage('');
-        setPublicDescription('');
-      }
+      setSettingsReady(false);
+      setRecruitmentOpen(false);
+      setRecruitmentMessage('');
+      setPublicDescription('');
       try {
         const columns = getColumnNames();
-        let groupData: Record<string, any> | null = null;
-        let groupError: Error | null = null;
-
-        if (canUseV2Api) {
-          groupData = await readGroupSettingsFields(groupId, [columns.recruitmentOpen, columns.recruitmentMessage, columns.publicDescription]);
-        } else {
-          const result = await supabase
-            .from('groups')
-            .select(`${columns.recruitmentOpen}, ${columns.recruitmentMessage}, ${columns.publicDescription}`)
-            .eq('id', groupId)
-            .single();
-
-          groupData = (result.data as Record<string, any> | null) || null;
-          groupError = result.error as Error | null;
-        }
+        const groupData = await readGroupSettingsFields(
+          groupId,
+          [columns.recruitmentOpen, columns.recruitmentMessage, columns.publicDescription],
+        );
         
         if (!isMounted) return;
-        if (groupError) {
-          console.error('[GameRecruitmentSettings] Error fetching group:', groupError);
-        }
-
-        if (groupData) {
-          const data = groupData as Record<string, any>;
-          setRecruitmentOpen(data[columns.recruitmentOpen] ?? false);
-          setRecruitmentMessage(data[columns.recruitmentMessage] || '');
-          setPublicDescription(data[columns.publicDescription] || '');
-          setSettingsReady(true);
-        }
+        const messageValue = groupData[columns.recruitmentMessage];
+        const descriptionValue = groupData[columns.publicDescription];
+        setRecruitmentOpen(groupData[columns.recruitmentOpen] === true);
+        setRecruitmentMessage(typeof messageValue === 'string' ? messageValue : '');
+        setPublicDescription(typeof descriptionValue === 'string' ? descriptionValue : '');
+        setSettingsReady(true);
       } catch (err) {
         if (!isMounted) return;
         console.error('[GameRecruitmentSettings] Error:', err);
@@ -108,7 +88,7 @@ export function GameRecruitmentSettings({ groupId, gameSlug }: GameRecruitmentSe
     return () => {
       isMounted = false;
     };
-  }, [groupId, gameSlug, canUseV2Api]);
+  }, [groupId, gameSlug]);
 
   const handleSave = async () => {
     if (!settingsReady || !canManageRecruitment) return;
@@ -117,37 +97,26 @@ export function GameRecruitmentSettings({ groupId, gameSlug }: GameRecruitmentSe
 
     try {
       const columns = getColumnNames();
-      const updateData: Record<string, any> = {
+      const updateData: Record<string, unknown> = {
         [columns.recruitmentOpen]: recruitmentOpen,
         [columns.recruitmentMessage]: recruitmentMessage.trim() || null,
         [columns.publicDescription]: publicDescription.trim() || null,
       };
 
-      if (canUseV2Api) {
-        const response = await fetch('/api/group/settings', {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            action: 'update_group_fields',
-            group_id: groupId,
-            changes: updateData,
-          }),
-        });
+      const response = await apiFetch('/api/group/settings', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_group_fields',
+          group_id: groupId,
+          changes: updateData,
+        }),
+      });
 
-        if (!response.ok) {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          throw new Error(payload.details || payload.error || `Failed to save settings (${response.status})`);
-        }
-      } else {
-        const { error: updateError } = await supabase
-          .from('groups')
-          .update(updateData)
-          .eq('id', groupId);
-
-        if (updateError) throw updateError;
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        throw new Error(payload.details || payload.error || `Failed to save settings (${response.status})`);
       }
 
       setSaved(true);

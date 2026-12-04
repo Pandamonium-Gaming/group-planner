@@ -20,10 +20,13 @@ const profile = {
   discord_username: 'Discord name', discord_avatar: null, display_name: 'Custom name', timezone: 'UTC',
 };
 
-function request(body?: unknown) {
-  return new NextRequest('http://localhost/api/me/profile', body === undefined ? undefined : {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
+function request(body?: unknown, bearerToken?: string) {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
+  return new NextRequest('http://localhost/api/me/profile', body === undefined
+    ? { headers }
+    : { method: 'PATCH', headers, body: JSON.stringify(body) });
 }
 
 beforeEach(() => {
@@ -86,8 +89,25 @@ it('surfaces local database failure without remote fallback or success response'
   expect(createClient).not.toHaveBeenCalled();
 });
 
-it('rejects a mixed standalone/v1 configuration instead of reading a Supabase bearer token', async () => {
+it('rejects v1 requests without a bearer token in standalone mode', async () => {
   jest.mocked(getServerAuthStack).mockReturnValue('v1');
-  expect((await GET(request())).status).toBe(500);
+  expect((await GET(request())).status).toBe(401);
   expect(createClient).not.toHaveBeenCalled();
+});
+
+it('resolves a v1 bearer token and reads the local profile', async () => {
+  jest.mocked(getServerAuthStack).mockReturnValue('v1');
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-key';
+  const getUser = jest.fn().mockResolvedValue({
+    data: { user: { id: profile.id, user_metadata: { name: 'Discord name' } } },
+    error: null,
+  });
+  jest.mocked(createClient).mockReturnValue({ auth: { getUser } } as never);
+
+  const response = await GET(request(undefined, 'v1-access-token'));
+
+  expect(response.status).toBe(200);
+  expect(getUser).toHaveBeenCalledWith('v1-access-token');
+  expect(findOrCreateUserProfileById).toHaveBeenCalledWith(profile.id, expect.any(Object));
 });

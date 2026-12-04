@@ -26,9 +26,9 @@ it('loads merged achievements from the signed API without initializing or queryi
   expect(result.current.achievements).toEqual([achievement]);
   expect(result.current.definitions).toEqual([achievement.definition]);
   expect(result.current.totalPoints).toBe(0);
-  expect(mockFetch).toHaveBeenCalledWith('/api/group/achievements/sync?group_id=group-one', {
-    credentials: 'include', cache: 'no-store',
-  });
+  expect(mockFetch).toHaveBeenCalledWith('/api/group/achievements/sync?group_id=group-one', expect.objectContaining({
+    method: 'GET', credentials: 'include', cache: 'no-store',
+  }));
   expect(supabase.from).not.toHaveBeenCalled();
 });
 it('clears stale achievement data after errors and writes progress through the signed API', async () => {

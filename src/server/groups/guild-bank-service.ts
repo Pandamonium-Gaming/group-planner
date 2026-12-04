@@ -9,6 +9,12 @@ const bankRoles = new Set(['member', 'officer', 'admin']);
 const roleHierarchy = getRoleHierarchy();
 const maxQuantity = 2_147_483_647;
 
+export function bankGame(value: unknown): 'aoc' | 'wowforever' {
+  if (value === undefined || value === null || value === 'aoc') return 'aoc';
+  if (value === 'wowforever') return value;
+  throw new MemberRequestError(400, 'Invalid guild bank game');
+}
+
 type BankPermission = 'guild_bank_deposit' | 'guild_bank_withdraw' | 'guild_bank_manage';
 
 type BankRole = Exclude<GroupPermissionsSnapshot['role'], null>;
@@ -86,12 +92,12 @@ async function permissionsFor(
   return { ...snapshot, role };
 }
 
-async function findBank(tx: Prisma.TransactionClient, groupId: string) {
-  return tx.guild_banks.findUnique({ where: { group_id: groupId } });
+async function findBank(tx: Prisma.TransactionClient, groupId: string, gameSlug: string) {
+  return tx.guild_banks.findUnique({ where: { group_id_game_slug: { group_id: groupId, game_slug: gameSlug } } });
 }
 
-async function requireBank(tx: Prisma.TransactionClient, groupId: string) {
-  const bank = await findBank(tx, groupId);
+async function requireBank(tx: Prisma.TransactionClient, groupId: string, gameSlug: string) {
+  const bank = await findBank(tx, groupId, gameSlug);
   if (!bank) throw new MemberRequestError(404, 'Guild bank not initialized');
   return bank;
 }
@@ -104,21 +110,21 @@ function requireMinimumRole(role: BankRole, minimumRole: string | null, permissi
   }
 }
 
-async function validateResource(tx: Prisma.TransactionClient, resourceId: string) {
-  const resource = await tx.resource_catalog.findUnique({ where: { id: resourceId }, select: { id: true } });
+async function validateResource(tx: Prisma.TransactionClient, resourceId: string, gameSlug: string) {
+  const resource = await tx.resource_catalog.findFirst({ where: { id: resourceId, game_slug: gameSlug }, select: { id: true } });
   if (!resource) throw new MemberRequestError(404, 'Resource not found');
 }
 
 async function recordResourceTransaction(
   tx: Prisma.TransactionClient,
-  bank: { id: string },
+  bank: { id: string; game_slug: string },
   userId: string,
   resourceId: string,
   quantity: number,
   notes: string | null,
   type: 'deposit' | 'withdrawal',
 ) {
-  await validateResource(tx, resourceId);
+  await validateResource(tx, resourceId, bank.game_slug);
   const inventory = await tx.bank_inventory.findUnique({
     where: { bank_id_resource_id: { bank_id: bank.id, resource_id: resourceId } },
   });
@@ -152,14 +158,16 @@ async function recordResourceTransaction(
   } });
 }
 
-export async function readStandaloneGuildBank(userId: string, groupIdInput: string) {
+export async function readStandaloneGuildBank(userId: string, groupIdInput: string, gameInput?: string | null) {
   const groupId = memberId(groupIdInput);
+  const gameSlug = bankGame(gameInput);
   return getPrisma().$transaction(async tx => {
     const snapshot = await permissionsFor(tx, userId, groupId);
     const resourceCatalog = await tx.resource_catalog.findMany({
+      where: { game_slug: gameSlug },
       orderBy: [{ category: 'asc' }, { name: 'asc' }, { id: 'asc' }],
     });
-    const bank = await findBank(tx, groupId);
+    const bank = await findBank(tx, groupId, gameSlug);
     if (!bank) return { bank: null, inventory: [], transactions: [], requests: [], resourceCatalog };
 
     const inventoryRows = await tx.bank_inventory.findMany({
@@ -217,6 +225,7 @@ export async function readStandaloneGuildBank(userId: string, groupIdInput: stri
 export async function mutateStandaloneGuildBank(userId: string, input: unknown) {
   const body = memberObject(input);
   const groupId = memberId(body.group_id);
+  const gameSlug = bankGame(body.game_slug);
   const database = getPrisma();
   return database.$transaction(async tx => {
     await groupLock(tx, groupId, userId);
@@ -226,14 +235,14 @@ export async function mutateStandaloneGuildBank(userId: string, input: unknown) 
     if (action === 'initialize_bank') {
       requirePermission(snapshot.permissions, 'guild_bank_manage');
       const bank = await tx.guild_banks.upsert({
-        where: { group_id: groupId },
-        create: { group_id: groupId },
+        where: { group_id_game_slug: { group_id: groupId, game_slug: gameSlug } },
+        create: { group_id: groupId, game_slug: gameSlug },
         update: {},
       });
       return { bank: { ...bank, name: bank.name ?? 'Guild Bank', gold_balance: toSafeNumber(bank.gold_balance, 'gold balance') } };
     }
 
-    const bank = await requireBank(tx, groupId);
+    const bank = await requireBank(tx, groupId, gameSlug);
 
     if (action === 'update_settings') {
       requirePermission(snapshot.permissions, 'guild_bank_manage');
@@ -274,7 +283,7 @@ export async function mutateStandaloneGuildBank(userId: string, input: unknown) 
       const updated = await tx.$queryRaw<Array<{ gold_balance: bigint }>>(Prisma.sql`
         UPDATE public.guild_banks
         SET gold_balance = COALESCE(gold_balance, 0) + ${adjustment}, updated_at = now()
-        WHERE id = ${bank.id} AND COALESCE(gold_balance, 0) + ${adjustment} >= 0
+        WHERE id = ${bank.id} AND COALESCE(gold_balance, 0)::numeric + ${adjustment} BETWEEN 0 AND 9007199254740991
         RETURNING gold_balance
       `);
       if (updated.length !== 1) throw new MemberRequestError(400, 'Insufficient gold');
@@ -292,12 +301,12 @@ export async function mutateStandaloneGuildBank(userId: string, input: unknown) 
     if (action === 'create_request') {
       const resourceId = memberId(body.resource_id);
       const quantity = validateQuantity(body.quantity);
-      await validateResource(tx, resourceId);
+      await validateResource(tx, resourceId, gameSlug);
       let characterId: string | null = null;
       if (body.character_id !== undefined && body.character_id !== null) {
         characterId = memberId(body.character_id);
         const character = await tx.members.findFirst({
-          where: { id: characterId, group_id: groupId, user_id: userId },
+          where: { id: characterId, group_id: groupId, user_id: userId, game_slug: gameSlug },
           select: { id: true },
         });
         if (!character) throw new MemberRequestError(404, 'Character not found for this user in the group');

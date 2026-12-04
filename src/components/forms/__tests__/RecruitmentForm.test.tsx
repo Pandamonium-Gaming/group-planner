@@ -1,22 +1,13 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { RecruitmentForm } from '../RecruitmentForm';
-import { getClientAuthStack } from '@/lib/authStack';
 
-const insert = jest.fn();
 const mockFetch = jest.fn();
-const originalFetch = global.fetch;
-jest.mock('@/lib/supabase', () => ({
-  supabase: {
-    from: jest.fn(() => ({ insert: (...a: unknown[]) => ({ select: () => insert(...a) }) })),
-  },
-}));
-jest.mock('@/lib/authStack', () => ({ getClientAuthStack: jest.fn() }));
+jest.mock('@/lib/apiFetch', () => ({ apiFetch: (...args: unknown[]) => mockFetch(...args) }));
 
 const rows = (...r: Array<[string, boolean?]>) => r.map(([game_slug, archived]) => ({ game_slug, archived: !!archived }));
 
 function setup(groupGames: Array<{ game_slug: string; archived: boolean }>) {
-  insert.mockResolvedValue({ error: null });
   const onSuccess = jest.fn();
   render(<RecruitmentForm groupId="g1" groupName="Guild" groupGames={groupGames} onClose={jest.fn()} onSuccess={onSuccess} />);
   fireEvent.change(screen.getByPlaceholderText(/username/), { target: { value: 'bob' } });
@@ -25,13 +16,8 @@ function setup(groupGames: Array<{ game_slug: string; archived: boolean }>) {
 const submit = () => fireEvent.click(screen.getByRole('button', { name: /submit/i }));
 
 beforeEach(() => {
-  insert.mockReset();
   mockFetch.mockReset();
-  global.fetch = mockFetch;
-  jest.mocked(getClientAuthStack).mockReturnValue('v1');
-});
-afterEach(() => {
-  global.fetch = originalFetch;
+  mockFetch.mockResolvedValue({ ok: true, status: 201, json: async () => ({ success: true }) });
 });
 
 it('preselects the only game and saves game_slug', async () => {
@@ -39,8 +25,8 @@ it('preselects the only game and saves game_slug', async () => {
   expect(screen.queryByLabelText('Game *')).not.toBeInTheDocument();
   expect(screen.getByText('WoW Forever')).toBeInTheDocument();
   submit();
-  await waitFor(() => expect(insert).toHaveBeenCalled());
-  expect(insert.mock.calls[0][0]).toMatchObject({ group_id: 'g1', game_slug: 'wowforever' });
+  await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+  expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toMatchObject({ group_id: 'g1', game_slug: 'wowforever' });
 });
 
 it('requires a choice when several games are available', async () => {
@@ -48,11 +34,11 @@ it('requires a choice when several games are available', async () => {
   const picker = screen.getByLabelText('Game *') as HTMLSelectElement;
   expect(picker.value).toBe('');
   submit();
-  expect(insert).not.toHaveBeenCalled();
+  expect(mockFetch).not.toHaveBeenCalled();
   fireEvent.change(picker, { target: { value: 'aoc' } });
   submit();
-  await waitFor(() => expect(insert).toHaveBeenCalled());
-  expect(insert.mock.calls[0][0].game_slug).toBe('aoc');
+  await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+  expect(JSON.parse(mockFetch.mock.calls[0][1].body).game_slug).toBe('aoc');
 });
 
 it('never offers archived games', () => {
@@ -88,8 +74,8 @@ it('follows the chosen game for classes and resets on change', async () => {
   expect(Array.from(cls.options).some(o => o.textContent?.includes('Tank'))).toBe(false);
   fireEvent.change(cls, { target: { value: 'druid' } });
   submit();
-  await waitFor(() => expect(insert).toHaveBeenCalled());
-  expect(insert.mock.calls[0][0]).toMatchObject({ game_slug: 'wowforever', primary_class: 'druid' });
+  await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+  expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toMatchObject({ game_slug: 'wowforever', primary_class: 'druid' });
 });
 
 it('hides the class field for games with no class list', () => {
@@ -102,9 +88,7 @@ it('treats the legacy star-citizen row as starcitizen', () => {
   expect(screen.getByText('Star Citizen')).toBeInTheDocument();
 });
 
-it('submits through the standalone API in v2 without writing through Supabase', async () => {
-  jest.mocked(getClientAuthStack).mockReturnValue('v2');
-  mockFetch.mockResolvedValue({ ok: true, status: 201, json: async () => ({ success: true }) });
+it('submits through the app API without writing through client Supabase', async () => {
   const { onSuccess } = setup(rows(['wowforever']));
   submit();
 
@@ -115,16 +99,14 @@ it('submits through the standalone API in v2 without writing through Supabase', 
   expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toMatchObject({
     group_id: 'g1', game_slug: 'wowforever', discord_username: 'bob',
   });
-  expect(insert).not.toHaveBeenCalled();
   expect(onSuccess).toHaveBeenCalled();
 });
 
-it('shows standalone application errors without retrying Supabase', async () => {
-  jest.mocked(getClientAuthStack).mockReturnValue('v2');
+it('shows application errors without retrying through another backend', async () => {
   mockFetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: 'Recruitment is closed' }) });
   setup(rows(['wowforever']));
   submit();
 
   expect(await screen.findByText('Recruitment is closed')).toBeInTheDocument();
-  expect(insert).not.toHaveBeenCalled();
+  expect(mockFetch).toHaveBeenCalledTimes(1);
 });

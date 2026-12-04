@@ -29,6 +29,7 @@ test('standalone Discord delivery, event reads and admin log pagination use Post
   const announcementId = randomUUID();
   const webhook = 'https://discord.com/api/webhooks/123456789012345678/local-test-token';
   const previousFetch = globalThis.fetch;
+  const previousEnabled = process.env.STANDALONE_DISCORD_WEBHOOKS_ENABLED;
   await database.groups.create({ data: {
     id: groupId, slug: `discord-local-${groupId}`, name: 'Local Discord fixture',
   } });
@@ -80,6 +81,23 @@ test('standalone Discord delivery, event reads and admin log pagination use Post
       return new Response(null, { status: 204 });
     };
     const context = { groupId, kind: 'test' as const };
+    delete process.env.STANDALONE_DISCORD_WEBHOOKS_ENABLED;
+    assert.deepEqual(await deliverStandaloneWebhook(adminId, context, webhook, { content: 'Local test' }), {
+      success: false, skipped: false, error: 'Standalone Discord webhook delivery is disabled',
+    });
+    assert.equal(requests.length, 0);
+    const disabled = await database.discord_webhook_logs.findFirstOrThrow({
+      where: { group_id: groupId, actor_id: adminId, kind: 'test', status: 'failed' },
+      orderBy: { created_at: 'desc' },
+    });
+    assert.equal(disabled.error, 'Standalone Discord webhook delivery is disabled');
+    assert.deepEqual(await deliverStandaloneWebhook(adminId, context, null, {}, 'Notifications disabled in group settings'), {
+      success: true, skipped: true, error: 'Notifications disabled in group settings',
+    });
+    process.env.STANDALONE_DISCORD_WEBHOOKS_ENABLED = 'false';
+    assert.equal((await deliverStandaloneWebhook(adminId, context, webhook, { content: 'Local test' })).success, false);
+    assert.equal(requests.length, 0);
+    process.env.STANDALONE_DISCORD_WEBHOOKS_ENABLED = 'true';
     assert.deepEqual(await deliverStandaloneWebhook(adminId, context, webhook, { content: 'Local test' }), {
       success: true, skipped: false, error: undefined,
     });
@@ -103,6 +121,8 @@ test('standalone Discord delivery, event reads and admin log pagination use Post
     assert.equal(skipped.error, 'Notifications disabled in group settings');
   } finally {
     globalThis.fetch = previousFetch;
+    if (previousEnabled === undefined) delete process.env.STANDALONE_DISCORD_WEBHOOKS_ENABLED;
+    else process.env.STANDALONE_DISCORD_WEBHOOKS_ENABLED = previousEnabled;
     await database.groups.deleteMany({ where: { id: groupId } });
     await database.public_users.deleteMany({ where: { id: { in: [adminId, memberId] } } });
   }

@@ -17,9 +17,7 @@ import { ROR_FACTIONS, ROR_CLASSES, ROR_ROLE_CONFIG, getClassesByFaction, RORRol
 import { useLanguage } from '@/contexts/LanguageContext';
 import { getGameConfig } from '@/config';
 import { SUBSCRIBER_TIERS, SUBSCRIBER_COLORS, getCurrentMonthKey } from '@/games/starcitizen/config/subscriber-ships';
-import { syncSubscriberShips } from '@/lib/subscriberShips';
-import { supabase } from '@/lib/supabase';
-import { getClientAuthStack } from '@/lib/authStack';
+import { apiFetch } from '@/lib/apiFetch';
 import { CenturionSVG, ImperatorSVG } from '@/components/game-specific/SubscriberIcons';
 import { Clan } from '@/lib/types';
 import { getConfiguredGameRanks, isGameRankEnabled } from '@/lib/gameRankSettings';
@@ -37,6 +35,8 @@ import {
   WOW_FOREVER_RACES,
 } from '@/games/wowforever/config';
 import { WowClassIcon, WowFactionIcon } from '@/components/game-specific/WowCharacterIcons';
+import { isValidWowSkills, type WowSkill } from '@/games/wowforever/config/skills';
+import { WowSkillEditor } from './WowSkillEditor';
 
 export interface CharacterFormData {
   name: string;
@@ -58,6 +58,7 @@ export interface CharacterFormData {
   wow_profession_2?: string | null;
   wow_profession_1_rank?: WowForeverProfessionRank | null;
   wow_profession_2_rank?: WowForeverProfessionRank | null;
+  wow_skills?: WowSkill[];
   subscriber_tier?: 'centurion' | 'imperator' | null;
   subscriber_since?: string | null;
   subscriber_ships_month?: string | null;
@@ -112,6 +113,7 @@ export function CharacterForm({
     wow_profession_2: initialData?.wow_profession_2 || null,
     wow_profession_1_rank: initialData?.wow_profession_1_rank || null,
     wow_profession_2_rank: initialData?.wow_profession_2_rank || null,
+    wow_skills: initialData?.wow_skills || [],
     subscriber_tier: (initialData as any)?.subscriber_tier || null,
     subscriber_since: (initialData as any)?.subscriber_since || null,
     subscriber_ships_month: (initialData as any)?.subscriber_ships_month || null,
@@ -123,7 +125,6 @@ export function CharacterForm({
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSuccess, setSyncSuccess] = useState(false);
   const { t } = useLanguage();
-  const canUseV2Api = getClientAuthStack() === 'v2';
 
   const isAoC = gameSlug === 'aoc';
   const isStarCitizen = gameSlug === 'starcitizen';
@@ -151,7 +152,14 @@ export function CharacterForm({
       return;
     }
 
+    const wowSkills = (formData.wow_skills || []).map(skill => ({
+      ...skill, name: skill.name.trim(), rank: skill.rank?.trim() || null,
+    }));
     if (isWowForever) {
+      if (!isValidWowSkills(wowSkills)) {
+        setError(t('wowSkills.invalid'));
+        return;
+      }
       if (!formData.wow_race || !formData.wow_class || !formData.wow_main_spec) {
         setError(t('wowForever.requiredFieldsError'));
         return;
@@ -181,7 +189,7 @@ export function CharacterForm({
     setError(null);
     
     try {
-      await onSubmit(formData);
+      await onSubmit(isWowForever ? { ...formData, wow_skills: wowSkills } : formData);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save character');
     } finally {
@@ -199,38 +207,26 @@ export function CharacterForm({
     try {
       let result: { success: boolean; error?: string; subscriber_ships_month?: string | null } = { success: false };
 
-      if (canUseV2Api) {
-        if (!group?.id) throw new Error('Group not found');
-        const response = await fetch('/api/group/members', {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            action: 'sync_subscriber_tier',
-            group_id: group.id,
-            character_id: characterId,
-            old_tier: initialData?.subscriber_tier ?? null,
-            new_tier: formData.subscriber_tier,
-            force: true,
-          }),
-        });
+      if (!group?.id) throw new Error('Group not found');
+      const response = await apiFetch('/api/group/members', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'sync_subscriber_tier',
+          group_id: group.id,
+          character_id: characterId,
+          old_tier: initialData?.subscriber_tier ?? null,
+          new_tier: formData.subscriber_tier,
+          force: true,
+        }),
+      });
 
-        if (response.ok) {
-          result = await response.json();
-        } else {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          result = { success: false, error: payload.details || payload.error || `Failed to sync ships (${response.status})` };
-        }
-      }
-
-      if (!canUseV2Api) {
-        result = await syncSubscriberShips(
-          supabase,
-          characterId,
-          formData.subscriber_tier,
-        );
+      if (response.ok) {
+        result = await response.json();
+      } else {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        result = { success: false, error: payload.details || payload.error || `Failed to sync ships (${response.status})` };
       }
       
       if (result.success) {
@@ -713,6 +709,8 @@ export function CharacterForm({
                   )}
                 </div>
               </div>
+              <WowSkillEditor skills={formData.wow_skills || []}
+                onChange={wow_skills => setFormData({ ...formData, wow_skills })} />
             </div>
           )}
 

@@ -8,12 +8,16 @@ import {
 } from '../gameRankSettings';
 import type { Clan } from '../types';
 
+const baseGroup: Clan = {
+  id: 'group-id', slug: 'group', name: 'Group', created_at: '2026-11-15T00:00:00.000Z',
+};
+
 describe('gameRankSettings', () => {
   describe('normalizeGameId', () => {
     it('normalizes Star Citizen aliases to sc', () => {
       expect(normalizeGameId('starcitizen')).toBe('sc');
       expect(normalizeGameId('star-citizen')).toBe('sc');
-      expect(normalizeGameId('sc')).toBe('aoc');
+      expect(normalizeGameId('sc')).toBe('sc');
     });
 
     it('normalizes RoR aliases to ror', () => {
@@ -62,6 +66,11 @@ describe('gameRankSettings', () => {
     it('returns empty defaults for RoR', () => {
       expect(getDefaultGameRanks('ror')).toEqual([]);
     });
+
+    it('uses the same default ranks for every Star Citizen alias', () => {
+      expect(getDefaultGameRanks('sc')).toEqual(getDefaultGameRanks('starcitizen'));
+      expect(getDefaultGameRanks('star-citizen')).toEqual(getDefaultGameRanks('starcitizen'));
+    });
   });
 
   describe('getConfiguredGameRanks', () => {
@@ -80,7 +89,7 @@ describe('gameRankSettings', () => {
     });
 
     it('falls back to SC defaults when no custom ranks exist', () => {
-      const group = { sc_custom_ranks: [] } as Clan;
+      const group: Clan = { ...baseGroup, sc_custom_ranks: [] };
       const ranks = getConfiguredGameRanks(group, 'starcitizen');
       expect(ranks.length).toBeGreaterThan(0);
     });
@@ -96,7 +105,7 @@ describe('gameRankSettings', () => {
     });
 
     it('returns empty for RoR when no custom ranks configured', () => {
-      const group = { ror_custom_ranks: [] } as Clan;
+      const group: Clan = { ...baseGroup, ror_custom_ranks: [] };
       expect(getConfiguredGameRanks(group, 'ror')).toEqual([]);
     });
   });

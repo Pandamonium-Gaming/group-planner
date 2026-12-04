@@ -1,5 +1,7 @@
+import { apiFetch } from '@/lib/apiFetch';
+
 export async function readGroupSettingsFields(groupId: string, fields: string[]): Promise<Record<string, unknown>> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/group/settings?group_id=${encodeURIComponent(groupId)}&view=group_fields&fields=${encodeURIComponent(fields.join(','))}`,
     { credentials: 'include', cache: 'no-store' },
   );

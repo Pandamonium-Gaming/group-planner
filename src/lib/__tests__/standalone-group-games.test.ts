@@ -9,7 +9,7 @@ const mockFetch = jest.fn();
 beforeEach(() => { jest.resetAllMocks(); global.fetch = mockFetch; });
 afterEach(() => { global.fetch = originalFetch; });
 
-it('uses the game status API for v2 reads and archived filtering', async () => {
+it('uses the shared game status API for reads and archived filtering', async () => {
   const games = [{ game_slug: 'aoc', archived: true }, { game_slug: 'wowforever', archived: false }];
   mockFetch.mockResolvedValue({ ok: true, json: async () => ({ games }) });
   expect(await getGroupGames('group-1')).toEqual(['wowforever']);
@@ -21,9 +21,9 @@ it('uses the game status API for v2 reads and archived filtering', async () => {
 });
 
 it('surfaces errors and malformed data without falling back or reporting an empty configuration', async () => {
-  mockFetch.mockResolvedValue({ ok: false, status: 500 });
-  await expect(getGroupGames('group-1')).rejects.toThrow('500');
-  await expect(isGameArchived('group-1', 'aoc')).rejects.toThrow('500');
+  mockFetch.mockResolvedValue({ ok: false, status: 500, json: async () => ({ error: 'Game API unavailable' }) });
+  await expect(getGroupGames('group-1')).rejects.toThrow('Game API unavailable');
+  await expect(isGameArchived('group-1', 'aoc')).rejects.toThrow('Game API unavailable');
   mockFetch.mockResolvedValue({ ok: true, json: async () => ({}) });
   await expect(getGroupGamesWithStatus('group-1')).rejects.toThrow('Invalid group games API response');
   expect(supabase.from).not.toHaveBeenCalled();
@@ -47,9 +47,12 @@ it('uses only APIs for adding and archiving games', async () => {
 it('sends confirmed permanent deletion through the v2 cookie session without remote authentication', async () => {
   mockFetch.mockResolvedValue({ ok: true });
   expect(await deleteGameForGroup('group-1', 'starcitizen', 'Star Citizen')).toEqual({ ok: true });
-  expect(mockFetch).toHaveBeenCalledWith('/api/group/games', expect.objectContaining({
-    method: 'DELETE', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+  const [url, options] = mockFetch.mock.calls[0];
+  expect(url).toBe('/api/group/games');
+  expect(options).toEqual(expect.objectContaining({
+    method: 'DELETE', credentials: 'include',
     body: JSON.stringify({ groupId: 'group-1', gameSlug: 'starcitizen', confirmName: 'Star Citizen' }),
   }));
+  expect(new Headers(options.headers).get('Content-Type')).toBe('application/json');
   expect(supabase.from).not.toHaveBeenCalled();
 });

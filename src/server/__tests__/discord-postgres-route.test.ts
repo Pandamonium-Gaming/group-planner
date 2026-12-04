@@ -87,6 +87,20 @@ it('routes saved event notifications through PostgreSQL and preserves event perm
   expect(webhookSession).not.toHaveBeenCalled();
 });
 
+it('reports blocked standalone delivery as an error to interactive callers', async () => {
+  mockDeliver.mockResolvedValue({ success: false, skipped: false, error: 'Standalone Discord webhook delivery is disabled' });
+  const response = await proxy(request('http://localhost/api/discord', {
+    webhookUrl: destination, payload: { content: 'Test' }, context: { groupId, kind: 'test' },
+  }));
+  expect(response.status).toBe(502);
+  expect(await response.json()).toEqual({
+    success: false, skipped: false, error: 'Standalone Discord webhook delivery is disabled',
+  });
+  const eventResponse = await notify(request('http://localhost/api/group/events/notify', { event_id: subjectId }));
+  expect(eventResponse.status).toBe(500);
+  expect((await eventResponse.json()).error).toMatch(/Discord notification failed/);
+});
+
 it('reads admin-only log pages through PostgreSQL and returns service errors', async () => {
   const url = `http://localhost/api/group/webhook-logs?group_id=${groupId}&page=2`;
   const log = {

@@ -10,6 +10,7 @@ jest.mock('next/server', () => ({
   NextResponse: { json: (body: unknown, init?: ResponseInit) => ({ status: init?.status ?? 200, json: async () => body }) },
 }));
 jest.mock('@/auth', () => ({ auth: jest.fn() }));
+jest.mock('@/lib/authStack', () => ({ getServerAuthStack: () => 'v2' }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
 jest.mock('@/server/groups/settings-service', () => ({
   mutateStandaloneSettings: jest.fn(), readStandaloneSettings: jest.fn(),

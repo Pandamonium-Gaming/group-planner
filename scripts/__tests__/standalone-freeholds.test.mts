@@ -55,6 +55,7 @@ test('standalone freeholds enforce owner, officer and group-scoped building acce
     });
     if (!created || typeof created !== 'object' || !('id' in created)) throw new Error('Freehold creation returned invalid result');
     freeholdId = created.id;
+    assert.ok('owner_id' in created);
     assert.equal(created.owner_id, ownerId);
     await assert.rejects(mutateStandaloneFreehold(ownerId, {
       action: 'create_freehold', group_id: groupId,
@@ -75,6 +76,7 @@ test('standalone freeholds enforce owner, officer and group-scoped building acce
       action: 'add_building', group_id: groupId, freehold_id: freeholdId,
       building: { building_type: 'smelter', tier: 1, usage_fee: 10 },
     });
+    assert.ok('freehold_id' in building && 'id' in building);
     assert.equal(building.freehold_id, freeholdId);
     await assert.rejects(mutateStandaloneFreehold(outsiderId, {
       action: 'update_building', group_id: groupId, building_id: building.id, changes: { tier: 2 },
@@ -83,10 +85,12 @@ test('standalone freeholds enforce owner, officer and group-scoped building acce
       action: 'update_building', group_id: groupId, building_id: building.id,
       changes: { tier: 3, is_guild_accessible: true },
     });
+    assert.ok('tier' in updatedBuilding);
     assert.equal(updatedBuilding.tier, 3);
     const updated = await mutateStandaloneFreehold(officerId, {
       action: 'update_freehold', group_id: groupId, freehold_id: freeholdId, changes: { name: 'Officer update' },
     });
+    assert.ok('name' in updated);
     assert.equal(updated.name, 'Officer update');
     await assert.rejects(mutateStandaloneFreehold(ownerId, {
       action: 'update_building', group_id: groupId, building_id: building.id, changes: { tier: 4 },

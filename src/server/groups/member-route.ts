@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { auth } from '@/auth';
 import { MemberRequestError, mutateStandaloneMember, readStandaloneMembers } from './member-service';
 import type { StandaloneMemberWelcome } from './member-service';
 import { deliverStandaloneWebhook } from '@/server/discord-postgres';
+import { getRequestUser } from '@/server/auth/request-user';
 
 function isStandaloneMemberWelcome(value: unknown): value is StandaloneMemberWelcome {
   return value !== null && typeof value === 'object'
@@ -45,10 +45,10 @@ function failure(error: unknown) {
 
 export async function getStandaloneMembers(request: NextRequest) {
   try {
-    const session = await auth();
-    if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const user = await getRequestUser(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     const query = request.nextUrl.searchParams;
-    return NextResponse.json(await readStandaloneMembers(session.user.id, {
+    return NextResponse.json(await readStandaloneMembers(user.id, {
       groupId: query.get('group_id') || '', gameSlug: query.get('game_slug') || 'aoc',
       view: query.get('view') || 'characters', includePending: query.get('include_pending') === 'true',
     }));
@@ -57,16 +57,16 @@ export async function getStandaloneMembers(request: NextRequest) {
 
 export async function postStandaloneMember(request: NextRequest) {
   try {
-    const session = await auth();
-    if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const user = await getRequestUser(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     let payload: unknown;
     try { payload = await request.json(); } catch { throw new MemberRequestError(400, 'Invalid JSON body'); }
-    const result = await mutateStandaloneMember(session.user.id, payload);
+    const result = await mutateStandaloneMember(user.id, payload);
     if (result && typeof result === 'object' && 'welcome' in result && isStandaloneMemberWelcome(result.welcome)) {
       const welcome = result.welcome;
       if (welcome.webhookUrl && welcome.discordId && welcome.welcomeEnabled) {
         try {
-          const delivery = await deliverStandaloneWebhook(session.user.id, {
+          const delivery = await deliverStandaloneWebhook(user.id, {
             groupId: welcome.groupId,
             gameSlug: welcome.gameSlug,
             kind: 'welcome',

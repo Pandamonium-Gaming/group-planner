@@ -54,6 +54,7 @@ test('standalone parties enforce signed ownership, permissions and same-group ro
       action: 'create_party', group_id: groupId, created_by: strangerId, party: partyFields,
     });
     if (!created || typeof created !== 'object' || !('party' in created)) throw new Error('Party creation returned invalid result');
+    assert.ok(created.party);
     partyId = created.party.id;
     assert.equal(created.party.created_by, ownerId);
     assert.equal((await readStandaloneParties(ownerId, groupId)).length, 1);
@@ -69,6 +70,7 @@ test('standalone parties enforce signed ownership, permissions and same-group ro
       action: 'assign_character', group_id: groupId, party_id: partyId,
       character_id: characterId, role: 'tank',
     });
+    assert.ok('role' in assignment);
     assert.equal(assignment.role, 'tank');
     await mutateStandaloneParty(ownerId, {
       action: 'toggle_confirmed', group_id: groupId, party_id: partyId, character_id: characterId, confirmed: true,
