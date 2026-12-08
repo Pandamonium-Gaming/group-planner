@@ -708,6 +708,13 @@ Discord credentials; it does not demonstrate interactive OAuth. It is not a
 deployment of `develop` or `main`, and neither automated deployment nor
 production backups, monitoring, DNS changes or cutover were performed.
 
+After this work reaches `develop`, CI is configured to build the standalone
+v2 image and publish it to GitHub Container Registry with the commit SHA as
+its tag, only after the standalone, test and build jobs pass. This does not
+deploy the image. Registry access and the publishing job have not yet been
+verified, and a restricted deployment mechanism, development secrets, HTTPS
+and interactive Discord OAuth remain to be configured and tested separately.
+
 ### Cutover and Recovery Gates
 
 The local restore exercise is evidence for one snapshot, not an approved

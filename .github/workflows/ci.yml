@@ -127,3 +127,27 @@ jobs:
 
       - name: Build application
         run: yarn build
+
+  development-image:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    needs: [standalone, test, build]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Build standalone development image
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/development:${GITHUB_SHA}"
+          docker build --build-arg NEXT_PUBLIC_AUTH_STACK=v2 --tag "$image" .
+
+      - name: Publish commit-tagged development image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/development:${GITHUB_SHA}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
