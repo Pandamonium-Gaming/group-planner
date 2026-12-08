@@ -8,6 +8,11 @@ a commit-tagged image after the checks pass; it requests a deployment only
 when the repository variable `DEV_DEPLOY_ENABLED` is set to `true`. Publishing
 and deployment have not yet been verified on GitHub Actions or this host.
 
+The GitHub `Development` environment is restricted to `develop` and has no
+deployment secrets configured. The root-owned Compose, Garage and deployment
+scripts and the restricted sudo rule have been installed on the host; the
+development environment file and remaining prerequisites are not configured.
+
 ## Preparation
 
 1. Review and merge this work to `develop`. The host executes the published
