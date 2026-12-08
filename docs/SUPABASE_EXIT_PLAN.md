@@ -703,7 +703,7 @@ network; a separate proxy binds only to host loopback. The app was also reached
 through an SSH tunnel. Restart policies are configured and the services were
 recreated and checked, but a host reboot was not rehearsed.
 
-The staging stack uses synthetic credentials and fixtures, including nonworking
+The staging stack uses synthetic credentials and fixtures, including invalid
 Discord credentials; it does not demonstrate interactive OAuth. It is not a
 deployment of `develop` or `main`, and neither automated deployment nor
 production backups, monitoring, DNS changes or cutover were performed.
