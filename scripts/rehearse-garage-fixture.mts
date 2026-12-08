@@ -43,10 +43,28 @@ try {
       userId, groupId, authId, sessionToken, version, manifest: await readTableManifest(pg),
     }), { flag: 'wx', mode: 0o600 });
     console.log('Synthetic application, Auth.js and icon fixtures created.');
+  } else if (process.argv[2] === 'capture') {
+    const destination = process.argv[3];
+    if (!destination) throw new Error('Current R2 recovery fixture path is required');
+    const fixture = JSON.parse(await readFile(fixturePath, 'utf8')) as {
+      userId: string; groupId: string; authId: string; sessionToken: string; version: string;
+    };
+    const group = await prisma.groups.findUniqueOrThrow({
+      where: { id: fixture.groupId }, select: { group_icon_url: true },
+    });
+    const version = new URL(group.group_icon_url ?? '', 'http://localhost').searchParams.get('v');
+    if (!version || version === fixture.version) throw new Error('Expected the concurrent fixture icon replacement');
+    const icon = await getStandaloneGroupIcon(fixture.groupId, version);
+    const replacement = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+    assert.deepEqual(icon, { body: replacement, contentType: 'image/png' });
+    await writeFile(destination, JSON.stringify({
+      ...fixture, version, iconBytes: replacement.toString('base64'), manifest: await readTableManifest(pg),
+    }), { flag: 'wx', mode: 0o600 });
+    console.log('Captured the post-replacement source fixture for the direct R2 snapshot.');
   } else if (process.argv[2] === 'verify') {
     const fixture = JSON.parse(await readFile(fixturePath, 'utf8')) as {
       userId: string; groupId: string; authId: string; sessionToken: string; version: string;
-      manifest: Awaited<ReturnType<typeof readTableManifest>>;
+      iconBytes?: string; manifest: Awaited<ReturnType<typeof readTableManifest>>;
     };
     assert.deepEqual(await readTableManifest(pg), fixture.manifest);
     assert.equal((await pg.query('SELECT count(*)::int AS count FROM authjs.users WHERE id = $1', [fixture.authId])).rows[0].count, 1);
@@ -55,11 +73,12 @@ try {
     assert.equal((await pg.query("SELECT pg_has_role('fixture_backup_member', 'fixture_backup_reader', 'member') AS member")).rows[0].member, true);
     assert.equal((await pg.query("SELECT has_table_privilege('fixture_backup_reader', 'public.users', 'SELECT') AS permitted")).rows[0].permitted, true);
     assert.equal((await prisma.group_members.findFirst({ where: { user_id: fixture.userId, group_id: fixture.groupId } }))?.role, 'admin');
-    assert.deepEqual(await getStandaloneGroupIcon(fixture.groupId, fixture.version), { body: bytes, contentType: 'image/png' });
+    const expectedBytes = fixture.iconBytes ? Buffer.from(fixture.iconBytes, 'base64') : bytes;
+    assert.deepEqual(await getStandaloneGroupIcon(fixture.groupId, fixture.version), { body: expectedBytes, contentType: 'image/png' });
     assert.equal((await fetch(new URL(`/group-icons/${fixture.groupId}/icon/${fixture.version}`, endpoint))).status, 403);
     console.log('Restored database, roles, Auth.js, application icon and anonymous denial verified.');
   } else {
-    throw new Error('Usage: rehearse-garage-fixture.mts seed|verify');
+    throw new Error('Usage: rehearse-garage-fixture.mts seed|capture|verify');
   }
 } finally {
   await pg.end();

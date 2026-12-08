@@ -26,10 +26,15 @@ async function sendAlert(reason: string) {
     || url.pathname !== '/backup-alert' || url.search || url.hash) {
     throw new Error('alert_endpoint_must_be_loopback');
   }
+  const format = process.env.BACKUP_ALERT_FORMAT ?? 'event';
+  if (format !== 'event' && format !== 'discord') throw new Error('invalid_alert_format');
+  const body = format === 'discord'
+    ? { content: `Backup monitor failed: ${reason}.` }
+    : { event: 'backup_monitor_failure', reason, observedAt: new Date().toISOString() };
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ event: 'backup_monitor_failure', reason, observedAt: new Date().toISOString() }),
+    body: JSON.stringify(body),
     redirect: 'error',
     signal: AbortSignal.timeout(5_000),
   });

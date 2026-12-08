@@ -4,6 +4,8 @@
 
 ### Added
 
+* Added a loopback-only Discord-format backup alert fixture and tested rejected and rate-limited notifications.
+* Exercised shared daily backup logic directly against the R2 test bucket, including wrong-password rejection, off-site marker recovery and isolated PostgreSQL and Garage restore; tested a separate synthetic 30-day Restic retention window.
 * Added an opt-in synthetic R2 backup and isolated recovery leg, including a tagged marker/data retention-and-prune rehearsal, a 64 MiB transfer measurement and wrong-password marker-publication failure injection; the daily runner remains local-only.
 * Added a local-only backup freshness monitor that alerts a loopback test sink when the last verified snapshot is missing, invalid or stale.
 * Added a disposable daily backup runner that exports PostgreSQL and icons, verifies a Restic upload and restored files, and publishes only the last verified snapshot.
@@ -165,6 +167,7 @@
 
 ### Fixed
 
+* Normalized PostgreSQL manifest hashing to UTC so timestamp-with-time-zone rows produce the same digest across source and restore session time zones.
 * Avoided duplicate guild-bank error alerts when merging the API-error display with the standalone loading state.
 * Kept WoW healer roles compatible with standalone event waitlists and avoided selecting standalone-only waitlist columns from the legacy Supabase event API.
 * Fixed standalone group-icon uploads being blocked by the legacy Supabase-session check; v2 now relies on the authenticated application user while v1 retains its Supabase session requirement.

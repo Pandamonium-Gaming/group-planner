@@ -24,6 +24,7 @@ test('backup monitor reports missing, stale and invalid markers to a local alert
     assert.ok(address && typeof address !== 'string');
     const env = {
       ...process.env, BACKUP_SUCCESS_MARKER: marker, BACKUP_MONITOR_MAX_AGE_SECONDS: '3600',
+      BACKUP_ALERT_FORMAT: 'event',
       BACKUP_ALERT_URL: `http://127.0.0.1:${address.port}/backup-alert`,
       SYNTHETIC_SECRET_MUST_NOT_BE_SENT: 'secret-fixture-value',
     };
@@ -73,7 +74,8 @@ test('backup monitor fails visibly when its local alert sink rejects the notific
         process.execPath, ['--import', 'tsx', resolve('scripts', 'check-backup-monitor.mts')], {
         env: {
           ...process.env, BACKUP_SUCCESS_MARKER: join(directory, 'missing.json'),
-          BACKUP_MONITOR_MAX_AGE_SECONDS: '3600', BACKUP_ALERT_URL: `http://127.0.0.1:${address.port}/backup-alert`,
+          BACKUP_MONITOR_MAX_AGE_SECONDS: '3600', BACKUP_ALERT_FORMAT: 'event',
+          BACKUP_ALERT_URL: `http://127.0.0.1:${address.port}/backup-alert`,
         },
           windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
         },
@@ -87,6 +89,55 @@ test('backup monitor fails visibly when its local alert sink rejects the notific
     });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /local alert delivery failed/);
+  } finally {
+    if (server.listening) await new Promise<void>((ok, fail) => server.close(error => error ? fail(error) : ok()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('Discord-format fixture alerts use a loopback sink and surface rate limits', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'backup-discord-fixture-'));
+  const bodies: unknown[] = [];
+  let status = 204;
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', chunk => chunks.push(Buffer.from(chunk)));
+    request.on('end', () => {
+      bodies.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      response.writeHead(status).end();
+    });
+  });
+  try {
+    await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const run = (alertUrl: string) => new Promise<{ status: number | null; stderr: string }>((ok, fail) => {
+      const child = spawn(process.execPath, ['--import', 'tsx', resolve('scripts', 'check-backup-monitor.mts')], {
+        env: {
+          ...process.env, BACKUP_SUCCESS_MARKER: join(directory, 'missing.json'),
+          BACKUP_MONITOR_MAX_AGE_SECONDS: '3600', BACKUP_ALERT_FORMAT: 'discord', BACKUP_ALERT_URL: alertUrl,
+        },
+        windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let stderr = '';
+      child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+      child.on('error', fail);
+      child.on('close', result => ok({ status: result, stderr }));
+    });
+    const url = `http://127.0.0.1:${address.port}/backup-alert`;
+    const delivered = await run(url);
+    assert.equal(delivered.status, 1);
+    assert.match(delivered.stderr, /missing_marker/);
+    assert.doesNotMatch(delivered.stderr, /delivery failed/);
+    assert.deepEqual(bodies, [{ content: 'Backup monitor failed: missing_marker.' }]);
+    status = 429;
+    const rejected = await run(url);
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /local alert delivery failed/);
+    const remote = await run('https://discord.com/api/webhooks/synthetic/token');
+    assert.equal(remote.status, 1);
+    assert.match(remote.stderr, /local alert delivery failed/);
+    assert.equal(bodies.length, 2);
   } finally {
     if (server.listening) await new Promise<void>((ok, fail) => server.close(error => error ? fail(error) : ok()));
     await rm(directory, { recursive: true, force: true });

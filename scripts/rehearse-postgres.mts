@@ -95,6 +95,7 @@ function quoteIdentifier(value: string) {
 }
 
 export async function readTableManifest(client: Client): Promise<Manifest> {
+  await client.query("SET TIME ZONE 'UTC'");
   const tables = await client.query<{ tablename: string }>(
     "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename",
   );

@@ -271,10 +271,14 @@ try {
         $env:GP_ONLINE_BACKUP_DIRECTORY = Join-Path $directory 'daily-recovered'
         $env:BACKUP_DIRECTORY = $env:GP_ONLINE_BACKUP_DIRECTORY
         if ($env:GP_R2_REHEARSAL -eq '1') {
+            $r2RecoveryFixture = Join-Path $directory 'r2-source-fixture.json'
+            & node --import tsx scripts\rehearse-garage-fixture.mts capture $r2RecoveryFixture
+            if ($LASTEXITCODE -ne 0) { throw 'Post-replacement R2 source fixture capture failed.' }
             & node --import tsx scripts\rehearse-r2-backup-fixture.mts
             if ($LASTEXITCODE -ne 0) { throw 'Synthetic R2 backup and recovery failed.' }
-            $env:GP_ONLINE_BACKUP_DIRECTORY = Join-Path $directory 'r2-recovered'
+            $env:GP_ONLINE_BACKUP_DIRECTORY = Join-Path $directory 'r2-daily-recovered'
             $env:BACKUP_DIRECTORY = $env:GP_ONLINE_BACKUP_DIRECTORY
+            $env:GP_RECOVERY_FIXTURE_PATH = $r2RecoveryFixture
         }
     }
 

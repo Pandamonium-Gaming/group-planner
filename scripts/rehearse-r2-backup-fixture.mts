@@ -8,6 +8,7 @@ import {
   AbortMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectsCommand, ListMultipartUploadsCommand,
   ListObjectsV2Command, ListPartsCommand, S3Client, UploadPartCommand,
 } from '@aws-sdk/client-s3';
+import { runDailyBackupFixture } from './daily-backup-fixture-core.mts';
 
 const rootValue = process.env.GP_DAILY_FIXTURE_ROOT;
 const binary = process.env.GP_RESTIC_REHEARSAL_BINARY;
@@ -311,6 +312,86 @@ try {
       throw new Error(`R2 recovered fixture differs: ${name}`);
     }
   }
+
+  const retentionNow = Date.now();
+  const retentionSnapshots: { age: number; id: string; path: string; data: string }[] = [];
+  for (const age of [31, 29, 0]) {
+    const directory = join(root, `r2-retention-${age}`);
+    await mkdir(directory);
+    const data = `synthetic recovery data ${age}`;
+    await writeFile(join(directory, 'data.txt'), data, { flag: 'wx', mode: 0o600 });
+    await writeFile(join(directory, 'verified.json'), JSON.stringify({ dataSha256: createHash('sha256').update(data).digest('hex') }),
+      { flag: 'wx', mode: 0o600 });
+    const time = new Date(retentionNow - age * 24 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+    const result = command(binary, ['--no-cache', 'backup', '--json', '--tag', 'gp-retention-window',
+      '--time', time, directory], { ...env, TZ: 'UTC' }, 'R2 dated retention fixture backup');
+    const summaries = result.trim().split(/\r?\n/).map(line => JSON.parse(line) as {
+      message_type?: string; snapshot_id?: string;
+    }).filter(line => line.message_type === 'summary');
+    const id = summaries[0]?.snapshot_id;
+    if (summaries.length !== 1 || typeof id !== 'string' || !/^[a-f0-9]{8,64}$/.test(id)) {
+      throw new Error('Dated retention fixture did not report a snapshot ID');
+    }
+    const path = process.platform === 'win32' ? `/${directory.replace(':', '').replaceAll('\\', '/')}` : directory;
+    retentionSnapshots.push({ age, id, path, data });
+  }
+  command(binary, ['--no-cache', 'forget', '--tag', 'gp-retention-window', '--keep-within', '30d',
+    '--group-by', '', '--prune'], env, 'R2 30-day synthetic retention and prune');
+  const retainedDated = snapshotIds('--tag', 'gp-retention-window');
+  const expectedDated = retentionSnapshots.filter(snapshot => snapshot.age !== 31);
+  if (retainedDated.length !== 2 || expectedDated.some(snapshot => !retainedDated.some(id => id.startsWith(snapshot.id)))
+    || retainedDated.some(id => id.startsWith(retentionSnapshots[0].id))) {
+    throw new Error('R2 30-day retention did not remove the 31-day fixture and preserve the 29-day and newest fixtures');
+  }
+  command(binary, ['--no-cache', 'check', '--read-data'], env, 'R2 30-day post-prune verification');
+  const oldestRetained = expectedDated[0];
+  const windowRestore = join(root, 'r2-retention-window-restored');
+  command(binary, ['--no-cache', 'restore', `${oldestRetained.id}:${oldestRetained.path}`, '--target', windowRestore,
+    '--verify'], env, 'R2 29-day fixture restore');
+  const data = await readFile(join(windowRestore, 'data.txt'), 'utf8');
+  const verification = JSON.parse(await readFile(join(windowRestore, 'verified.json'), 'utf8')) as { dataSha256?: unknown };
+  if (data !== oldestRetained.data || verification.dataSha256 !== createHash('sha256').update(data).digest('hex')) {
+    throw new Error('R2 29-day retained fixture data and marker differ');
+  }
+  console.log('R2 30-day synthetic window pruned the 31-day fixture and restored the 29-day fixture and marker.');
+
+  await runDailyBackupFixture(root, binary, env, 'r2-daily-last-success.json');
+  const dailyMarkerPath = join(root, 'r2-daily-last-success.json');
+  const dailyMarkerBytes = await readFile(dailyMarkerPath);
+  const dailyMarker = JSON.parse(dailyMarkerBytes.toString('utf8')) as {
+    snapshotId: string; snapshotPath: string;
+  };
+  let denied = false;
+  try {
+    await runDailyBackupFixture(root, binary, { ...env, RESTIC_PASSWORD: randomBytes(32).toString('hex') },
+      'r2-daily-last-success.json');
+  } catch (error) {
+    if (!(error instanceof Error) || !/Restic fixture upload failed \(exit \d+; wrong password or no key found\)/.test(error.message)) throw error;
+    denied = true;
+  }
+  if (!denied || !dailyMarkerBytes.equals(await readFile(dailyMarkerPath))) {
+    throw new Error('Failed R2 daily fixture upload changed the verified marker');
+  }
+  const dailyMarkerDirectory = join(root, 'r2-daily-marker-publish');
+  await mkdir(dailyMarkerDirectory);
+  await writeFile(join(dailyMarkerDirectory, 'verified.json'), dailyMarkerBytes, { flag: 'wx', mode: 0o600 });
+  command(binary, ['--no-cache', 'backup', '--tag', 'gp-daily-runner-marker', dailyMarkerDirectory],
+    env, 'R2 daily fixture marker publication');
+  const dailyMarkerSnapshotPath = process.platform === 'win32'
+    ? `/${dailyMarkerDirectory.replace(':', '').replaceAll('\\', '/')}` : dailyMarkerDirectory;
+  const dailyMarkerRestore = join(root, 'r2-daily-marker-restored');
+  command(binary, ['--no-cache', 'restore', '--tag', 'gp-daily-runner-marker',
+    `latest:${dailyMarkerSnapshotPath}`, '--target', dailyMarkerRestore, '--verify'],
+  env, 'R2 daily fixture marker recovery');
+  if (!dailyMarkerBytes.equals(await readFile(join(dailyMarkerRestore, 'verified.json')))) {
+    throw new Error('R2 daily fixture recovered marker differs');
+  }
+  const dailyRecovered = join(root, 'r2-daily-recovered');
+  command(binary, ['--no-cache', 'restore', `${dailyMarker.snapshotId}:${dailyMarker.snapshotPath}`,
+    '--target', dailyRecovered, '--verify'], env, 'R2 daily fixture exact-snapshot recovery');
+  readiness(dailyRecovered);
+  console.log('Direct R2 daily fixture backup, rejected upload and marker recovery passed.');
+
   const multipart = await client.send(new CreateMultipartUploadCommand({
     Bucket: bucket, Key: `${prefix}synthetic-incomplete-upload`,
   }));
