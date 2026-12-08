@@ -141,13 +141,13 @@ jobs:
 
       - name: Build standalone development image
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}/development:${GITHUB_SHA}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-development:${GITHUB_SHA}"
           docker build --build-arg NEXT_PUBLIC_AUTH_STACK=v2 --tag "$image" .
 
       - name: Publish commit-tagged development image
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}/development:${GITHUB_SHA}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-development:${GITHUB_SHA}"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$image"
