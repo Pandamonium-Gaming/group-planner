@@ -710,10 +710,18 @@ production backups, monitoring, DNS changes or cutover were performed.
 
 After this work reaches `develop`, CI is configured to build the standalone
 v2 image and publish it to GitHub Container Registry with the commit SHA as
-its tag, only after the standalone, test and build jobs pass. This does not
-deploy the image. Registry access and the publishing job have not yet been
-verified, and a restricted deployment mechanism, development secrets, HTTPS
-and interactive Discord OAuth remain to be configured and tested separately.
+its tag, only after the standalone, test and build jobs pass. The separate
+restricted deployment job is disabled until explicitly enabled. Registry
+access, the deployment job, development secrets, HTTPS and interactive
+Discord OAuth remain to be provisioned and tested separately; see the
+[development deployment guide](DEVELOPMENT_DEPLOYMENT.md).
+
+The development Compose configuration was also rehearsed locally with an
+isolated synthetic PostgreSQL database and Garage bucket: all 15 migrations,
+the anonymous v2 session, authenticated icon read/write, anonymous object
+denial, loopback-only app port and internal database/storage network passed.
+This did not exercise the GitHub publishing or SSH deployment path, real
+Discord OAuth, external HTTPS or existing development data.
 
 ### Cutover and Recovery Gates
 

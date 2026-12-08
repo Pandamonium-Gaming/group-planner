@@ -1,0 +1,74 @@
+# Development Deployment
+
+<!-- cspell:ignore libexec NOPASSWD NOSETENV groupplanner -->
+
+The development deployment is **disabled by default** and is separate from
+production and the existing synthetic staging project. The CI job publishes
+a commit-tagged image after the checks pass; it requests a deployment only
+when the repository variable `DEV_DEPLOY_ENABLED` is set to `true`. Publishing
+and deployment have not yet been verified on GitHub Actions or this host.
+
+## Preparation
+
+1. Review and merge this work to `develop`. The host executes the published
+   image from that branch, so write access to the branch and registry is part
+   of the development deployment trust boundary. A SHA tag is not an
+   independently verified image provenance assertion.
+2. Provision `/opt/group-planner-dev` as a root-owned directory, not writable
+   by group or other users. Install the reviewed
+   [Compose file](../docker/development/compose.yml) there as `compose.yml`
+   and [Garage configuration](../docker/garage/garage.toml) as `garage.toml`.
+   Create `dev.env` from the [example](../docker/development/dev.env.example),
+   owned by root with mode `600`. Generate a random hexadecimal database
+   password, 64 hexadecimal characters for the Garage RPC secret and a
+   separate random authentication secret. Use development-only Discord and
+   Garage credentials. Never put real secrets in Git or chat.
+3. Initialise the isolated Garage volume and create the private `group-icons`
+   bucket and a development-only read/write key before the first deployment.
+   Record that key only in the root-owned `dev.env`. The deployment refuses to
+   continue if the bucket is absent. A fresh database receives the Prisma
+   migrations; retaining existing development data requires a separately
+   reviewed schema, identity and icon migration.
+4. Configure the host to pull the development package from GitHub Container
+   Registry, including a root-owned read-only registry credential if the
+   package is private. Verify access without exposing the credential. The
+   image tag can be changed by registry writers; protect registry permissions.
+5. Install the reviewed [deployment script](../docker/development/deploy.sh)
+   as root-owned, non-writable `/usr/local/sbin/group-planner-dev-deploy` and
+   the [SSH command](../docker/development/ssh-command.sh) as root-owned,
+   non-writable `/usr/local/libexec/group-planner-dev-ssh`. Grant `deployer`
+   password-free sudo **only** for the deployment script; do not grant Docker
+   group membership, a general shell command or unrestricted sudo. Validate
+   the sudoers entry with `visudo` before installing it:
+
+   ```text
+   deployer ALL=(root) NOPASSWD:NOSETENV: /usr/local/sbin/group-planner-dev-deploy *
+   ```
+
+   The script validates its sole argument, uses fixed paths and a cleared
+   Docker environment, and checks that the requested SHA is the current
+   `develop` tip after taking a lock. It fails closed if GitHub is unavailable.
+6. Add a dedicated development deployment public key to the `deployer`
+   account using an `authorized_keys` entry prefixed with
+   `restrict,command="/usr/local/libexec/group-planner-dev-ssh"`. Confirm the
+   account permits key-based SSH and that the forced command rejects shell
+   access, port forwarding and malformed requests. Put the corresponding
+   private key in the GitHub `Development` environment secret `DEV_SSH_KEY`,
+   and the independently verified server host-key entry in
+   `DEV_SSH_KNOWN_HOSTS`. Do not send either private key or application
+   secrets through chat.
+7. Configure and test HTTPS for `dev.groupplanner.app`, proxying only to
+   `127.0.0.1:31958`, and configure the development Discord OAuth callback.
+   Confirm firewall and DNS behaviour without changing production routing.
+   The application requires outbound access for Discord; PostgreSQL and
+   Garage remain on an internal network and publish no host ports.
+8. Rehearse the complete path with disposable data and verify the image,
+   migration, private icon access, interactive OAuth and readiness response.
+   Only then set the repository variable `DEV_DEPLOY_ENABLED` to `true`.
+
+The runner serializes deployment requests and rejects stale branch SHAs. The
+server applies database migrations before replacing the application, then
+checks the anonymous v2 session endpoint. A failed health check fails the job
+but does **not** undo a database migration or automatically roll back the
+application. Review migrations for compatibility before merging. Development
+backups are not configured.

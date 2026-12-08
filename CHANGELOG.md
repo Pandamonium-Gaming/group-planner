@@ -4,7 +4,7 @@
 
 ### Added
 
-* Added a CI build that publishes commit-tagged standalone development images after all checks pass; it does not deploy them.
+* Added commit-tagged standalone development images and an opt-in, restricted SSH deployment path. Deployment remains disabled until its isolated server configuration, credentials and HTTPS are provisioned.
 * Added a loopback-only Discord-format backup alert fixture and tested rejected and rate-limited notifications.
 * Exercised shared daily backup logic directly against the R2 test bucket, including wrong-password rejection, off-site marker recovery and isolated PostgreSQL and Garage restore; tested a separate synthetic 30-day Restic retention window.
 * Added an opt-in synthetic R2 backup and isolated recovery leg, including a tagged marker/data retention-and-prune rehearsal, a 64 MiB transfer measurement and wrong-password marker-publication failure injection; the daily runner remains local-only.
