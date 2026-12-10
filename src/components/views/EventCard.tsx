@@ -12,6 +12,7 @@ import { CharacterWithProfessions } from '@/lib/types';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { AnonymousGuestForm } from '@/components/forms/AnonymousGuestForm';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { getClientAuthStack } from '@/lib/authStack';
 import { 
   EventWithRsvps, 
   RsvpStatus, 
@@ -34,7 +35,9 @@ interface EventCardProps {
   groupId: string;
   userId: string;
   characters: CharacterWithProfessions[];
-  onRsvp: (status: RsvpStatus, role?: EventRole | null, characterId?: string, targetUserId?: string) => void;
+  onRsvp: (status: RsvpStatus, role?: EventRole | null, characterId?: string, targetUserId?: string) => Promise<RsvpStatus | void> | void;
+  onRemoveGuest?: (guestId: string) => Promise<void>;
+  onGuestSignup?: () => Promise<void>;
   onEdit?: () => void;
   onCancel?: () => void;
   onDelete?: () => void;
@@ -49,6 +52,8 @@ export function EventCard({
   userId,
   characters,
   onRsvp, 
+  onRemoveGuest,
+  onGuestSignup,
   onEdit, 
   onCancel,
   onDelete,
@@ -69,10 +74,10 @@ export function EventCard({
 
   // Get user's main character and filter characters for this user
   const userCharacters = characters.filter(c => c.user_id === userId);
-  const mainCharacter = userCharacters.find(c => c.is_main);
   
   // Check if user is admin
-  const isAdmin = hasPermission('events_edit_any') || canManage;
+  const isV2 = getClientAuthStack() === 'v2';
+  const isAdmin = isV2 ? hasPermission('events_manage_rsvps') : hasPermission('events_edit_any') || canManage;
   
   // Get unique users from all characters for admin selector
   const uniqueUsers = Array.from(new Map(
@@ -109,13 +114,14 @@ export function EventCard({
     try {
       setIsRsvpLoading(true);
       // Use selected character, or default to main character for status changes
-      const charId = selectedCharacterId || mainCharacter?.id;
       const targetUserId = adminMode && adminTargetUserId ? adminTargetUserId : undefined;
-      await onRsvp(status, role, charId, targetUserId);
+      const targetCharacters = targetUserId ? characters.filter(character => character.user_id === targetUserId) : userCharacters;
+      const charId = targetCharacters.find(character => character.id === selectedCharacterId)?.id || targetCharacters.find(character => character.is_main)?.id;
+      const savedStatus = await onRsvp(status, role, charId, targetUserId);
       // Show success toast
       const statusText = status === 'attending' ? 'attending' : status === 'maybe' ? 'maybe' : 'declined';
       const forText = adminMode && adminTargetUserId ? ' for selected member' : '';
-      showToast('success', `Successfully marked as ${statusText}${forText}`);
+      showToast('success', isV2 ? t(savedStatus === 'waitlisted' ? 'eventWaitlist.joined' : 'eventWaitlist.saved') : `Successfully marked as ${statusText}${forText}`);
     } catch (err) {
       console.error('RSVP error:', err);
       const errorMsg = err instanceof Error ? err.message : 'Failed to RSVP for event';
@@ -136,13 +142,15 @@ export function EventCard({
   const canEditEvent = hasPermission('events_edit_any') || (hasPermission('events_edit_own') && event.created_by === userId);
   const canDeleteEvent = hasPermission('events_delete_any') || (hasPermission('events_delete_own') && event.created_by === userId);
 
-  const totalAttending = event.rsvp_counts.attending + event.rsvp_counts.maybe;
+  const totalAttending = event.rsvp_counts.attending + (isV2 ? 0 : event.rsvp_counts.maybe);
   const isWow = event.game_slug === 'wowforever';
   const eventRoles = getEventRolesForGame(event.game_slug);
-  const showRoleComposition = isWow || Object.keys(eventRoles).some(key => {
+  const hasRoleRequirements = (isV2 && event.game_slug === 'ror') || Object.keys(EVENT_ROLE_FIELDS).some(key => {
     const fields = EVENT_ROLE_FIELDS[key as EventRole];
     return event[fields.min] > 0 || event[fields.max] != null;
   }) || (event.allow_combined_dps && event.combined_dps_max != null);
+  const showRoleComposition = isWow || hasRoleRequirements;
+  const allowRolelessAttendance = !showRoleComposition || (isV2 && !hasRoleRequirements);
 
   // Copy event link to clipboard
   const copyEventLink = () => {
@@ -153,10 +161,10 @@ export function EventCard({
   
   // When calculating if full, exclude current user's RSVP if they have one
   // This allows switching from Maybe to Attending even if at capacity
-  const userCountsTowardCapacity = userRsvp && (userRsvp.status === 'attending' || userRsvp.status === 'maybe');
+  const userCountsTowardCapacity = userRsvp && (userRsvp.status === 'attending' || (!isV2 && userRsvp.status === 'maybe'));
   const effectiveAttending = userCountsTowardCapacity ? totalAttending - 1 : totalAttending;
-  const isFull = event.max_attendees ? effectiveAttending >= event.max_attendees : false;
-  const isAtCapacity = isFull && !userCountsTowardCapacity;
+  const isFull = event.max_attendees !== null && event.max_attendees !== undefined ? effectiveAttending >= event.max_attendees : false;
+  const isAtCapacity = !isV2 && isFull && !userCountsTowardCapacity;
 
   return (
     <div
@@ -202,6 +210,7 @@ export function EventCard({
                 <span className="flex items-center gap-1">
                   <Calendar size={14} />
                   {formatEventTime(event.starts_at, timezone)}
+                  <span className="text-xs text-slate-500">{timezone}</span>
                 </span>
                 {event.location && (
                   <span className="flex items-center gap-1">
@@ -313,12 +322,12 @@ export function EventCard({
                   const fields = EVENT_ROLE_FIELDS[role];
                   const minimum = event[fields.min];
                   const maximum = event[fields.max];
-                  if (!isWow && minimum === 0 && maximum == null) return null;
+                  if (!isV2 && !isWow && minimum === 0 && maximum == null) return null;
                   
                   const roleCounts = event.role_counts?.[role] || { attending: 0, maybe: 0 };
                   const attending = roleCounts.attending;
                   const maybe = roleCounts.maybe;
-                  const total = attending + maybe;
+                  const total = attending + (isV2 ? 0 : maybe);
                   const isMinimumMet = minimum > 0 && total >= minimum;
                   const isAtMax = maximum !== null && total >= maximum;
                   
@@ -331,7 +340,7 @@ export function EventCard({
                   // Get guest RSVPs for this role
                   const roleGuestRsvps = event.guest_rsvps?.filter(guest => 
                     getEventRoleForGame(guest.role, event.game_slug) === role &&
-                    (guest.status === 'attending' || guest.status === 'maybe')
+                    (!guest.status || guest.status === 'attending' || guest.status === 'maybe')
                   ) || [];
                   
                   // Format the count display
@@ -459,7 +468,7 @@ export function EventCard({
                 })}
                 
                 {/* Combined DPS card if enabled */}
-                {event.allow_combined_dps && (isWow || event.ranged_dps_min > 0 || event.melee_dps_min > 0 || event.combined_dps_max != null) && (
+                {event.allow_combined_dps && (isV2 || isWow || event.ranged_dps_min > 0 || event.melee_dps_min > 0 || event.combined_dps_max != null) && (
                   (() => {
                     const combinedMin = (event.ranged_dps_min || 0) + (event.melee_dps_min || 0);
                     const combinedMax = event.combined_dps_max;
@@ -468,7 +477,7 @@ export function EventCard({
                     const meleeCounts = event.role_counts?.melee_dps || { attending: 0, maybe: 0 };
                     const combinedAttending = rangedCounts.attending + meleeCounts.attending;
                     const combinedMaybe = rangedCounts.maybe + meleeCounts.maybe;
-                    const combinedTotal = combinedAttending + combinedMaybe;
+                    const combinedTotal = combinedAttending + (isV2 ? 0 : combinedMaybe);
                     
                     const isMinimumMet = combinedMin > 0 && combinedTotal >= combinedMin;
                     const isAtMax = combinedMax !== null && combinedTotal >= combinedMax;
@@ -482,7 +491,7 @@ export function EventCard({
                     // Get combined guest RSVPs
                     const combinedGuestRsvps = (event.guest_rsvps || []).filter(guest =>
                       (guest.role === 'ranged_dps' || guest.role === 'melee_dps') &&
-                      (guest.status === 'attending' || guest.status === 'maybe')
+                      (!guest.status || guest.status === 'attending' || guest.status === 'maybe')
                     );
                     
                     let countDisplay;
@@ -620,6 +629,39 @@ export function EventCard({
           )}
 
           {/* RSVP buttons */}
+          {isV2 && (
+            <section aria-label={t('eventWaitlist.title')} className="space-y-2">
+              <h4 className="text-amber-300">{t('eventWaitlist.title')} ({event.rsvp_counts.waitlisted ?? 0})</h4>
+              <ul className="text-sm text-slate-300">
+                {[
+                  ...event.rsvps.filter(row => row.status === 'waitlisted').map(row => ({
+                    id: row.id, name: formatAttendeeName(row), at: row.waitlisted_at, role: row.role,
+                  })),
+                  ...(event.guest_rsvps ?? []).filter(row => row.status === 'waitlisted').map(row => ({
+                    id: row.id, name: row.guest_name, at: row.waitlisted_at, role: row.role,
+                  })),
+                ].sort((a, b) => Date.parse(a.at ?? '') - Date.parse(b.at ?? '') || a.id.localeCompare(b.id))
+                  .map((row, index) => {
+                    const role = row.role && eventRoles[getEventRoleForGame(row.role, event.game_slug) ?? row.role];
+                    return <li key={row.id}>{index + 1}. {row.name}{row.role && ` - ${role?.nameKey ? t(role.nameKey) : role?.name ?? row.role}`}</li>;
+                  })}
+              </ul>
+              {isAdmin && !isPublicView && onRemoveGuest && (event.guest_rsvps ?? []).map(guest => (
+                <button key={guest.id} className="block text-sm text-red-300" disabled={isRsvpLoading}
+                  onClick={async () => {
+                    setIsRsvpLoading(true);
+                    try { await onRemoveGuest(guest.id); } catch (error) {
+                      console.error('Guest removal failed:', error);
+                      showToast('error', error instanceof Error ? error.message : 'Failed to remove guest');
+                    } finally { setIsRsvpLoading(false); }
+                  }}>{t('eventWaitlist.removeGuest')}: {guest.guest_name}</button>
+              ))}
+            </section>
+          )}
+          {isV2 && userRsvp && userRsvp.status !== 'declined' && (event.is_cancelled || isPast) && (
+            <button disabled={isRsvpLoading} onClick={() => handleRsvpClick('declined', null)}
+              className="text-sm text-red-300">{t('eventWaitlist.withdraw')}</button>
+          )}
           {!event.is_cancelled && !isPast && (
             <div className="space-y-3">
               {/* For public events with anonymous users, show anonymous signup only */}
@@ -627,9 +669,7 @@ export function EventCard({
                 <AnonymousGuestForm 
                   eventId={event.id}
                   gameSlug={event.game_slug}
-                  onSuccess={() => {
-                    // Could refresh the event here
-                  }}
+                  onSuccess={() => { void onGuestSignup?.(); }}
                 />
               )}
 
@@ -643,6 +683,7 @@ export function EventCard({
                       onChange={(e) => {
                         setAdminMode(e.target.checked);
                         setAdminTargetUserId(null);
+                        setSelectedCharacterId(null);
                       }}
                       className="cursor-pointer"
                     />
@@ -659,6 +700,7 @@ export function EventCard({
                           onClick={(e) => {
                             e.stopPropagation();
                             setAdminTargetUserId(adminTargetUserId === user.userId ? null : user.userId);
+                            setSelectedCharacterId(null);
                           }}
                           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                             adminTargetUserId === user.userId
@@ -717,7 +759,7 @@ export function EventCard({
               {showRoleComposition && (
                 <div>
                   <label className="block text-xs text-slate-400 mb-2">
-                    RSVP with role <span className="text-red-400">*</span>
+                    RSVP with role {!allowRolelessAttendance && <span className="text-red-400">*</span>}
                   </label>
                   <div className="flex flex-wrap gap-2">
                     {Object.entries(eventRoles).map(([roleKey, roleConfig]) => {
@@ -726,14 +768,14 @@ export function EventCard({
                       const minimum = event[fields.min];
                       const isCombinedDps = event.allow_combined_dps && (role === 'ranged_dps' || role === 'melee_dps');
                       const maximum = isCombinedDps ? event.combined_dps_max : event[fields.max];
-                      if (!isWow && !isCombinedDps && minimum === 0 && maximum == null) return null;
+                      if (!isV2 && !isWow && !isCombinedDps && minimum === 0 && maximum == null) return null;
                       
                       // Check if this role is full
                       const roleCounts = event.role_counts?.[role] || { attending: 0, maybe: 0 };
                       const total = isCombinedDps
-                        ? event.role_counts.ranged_dps.attending + event.role_counts.ranged_dps.maybe +
-                          event.role_counts.melee_dps.attending + event.role_counts.melee_dps.maybe
-                        : roleCounts.attending + roleCounts.maybe;
+                        ? event.role_counts.ranged_dps.attending + event.role_counts.melee_dps.attending +
+                          (isV2 ? 0 : event.role_counts.ranged_dps.maybe + event.role_counts.melee_dps.maybe)
+                        : roleCounts.attending + (isV2 ? 0 : roleCounts.maybe);
                       const isRoleFull = maximum !== null && total >= maximum;
                       const userInThisRole = (userRole === role ||
                         (isCombinedDps && (userRole === 'ranged_dps' || userRole === 'melee_dps'))) &&
@@ -747,7 +789,7 @@ export function EventCard({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (!isAtCapacity && (!isRoleFull || userInThisRole)) {
+                            if (isV2 || (!isAtCapacity && (!isRoleFull || userInThisRole))) {
                               if (isSelected) {
                                 // Deselect the role
                                 setSelectedRole(null);
@@ -758,9 +800,9 @@ export function EventCard({
                               }
                             }
                           }}
-                          disabled={isAtCapacity || (isRoleFull && !userInThisRole)}
+                          disabled={isRsvpLoading || (!isV2 && (isAtCapacity || (isRoleFull && !userInThisRole)))}
                           className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-all ${
-                            isAtCapacity || (isRoleFull && !userInThisRole) ? 'opacity-50 cursor-not-allowed bg-slate-900 text-slate-500' :
+                            !isV2 && (isAtCapacity || (isRoleFull && !userInThisRole)) ? 'opacity-50 cursor-not-allowed bg-slate-900 text-slate-500' :
                             isSelected
                               ? 'ring-2 ring-offset-2 ring-offset-slate-900 cursor-pointer'
                               : 'bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer'
@@ -790,25 +832,25 @@ export function EventCard({
                 </label>
                 <div className="flex flex-wrap gap-2">
                   {/* Only show attending without role if no roles are needed */}
-                  {!showRoleComposition && (
+                  {allowRolelessAttendance && !selectedRole && (
                     <button
                       onClick={(e) => { 
                         e.stopPropagation(); 
                         handleRsvpClick('attending', null);
                       }}
-                      disabled={(isFull && userRsvp?.status !== 'attending') || isRsvpLoading}
+                      disabled={(!isV2 && isFull && userRsvp?.status !== 'attending') || isRsvpLoading}
                       className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-all cursor-pointer ${
                         userRsvp?.status === 'attending' && !userRsvp?.role
                           ? 'ring-2 ring-offset-2 ring-offset-slate-900 text-green-400'
                           : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                      } ${(isFull && userRsvp?.status !== 'attending') || isRsvpLoading ? 'opacity-50 cursor-not-allowed' : ''}`}
+                      } ${(!isV2 && isFull && userRsvp?.status !== 'attending') || isRsvpLoading ? 'opacity-50 cursor-not-allowed' : ''}`}
                       style={userRsvp?.status === 'attending' && !userRsvp?.role ? { 
                         backgroundColor: '#22c55e30'
                       } : undefined}
                     >
                       <Check size={14} />
-                      {isRsvpLoading ? 'Updating...' : 'Attending'}
-                      {isFull && userRsvp?.status !== 'attending' && ' (Full)'}
+                      {isRsvpLoading ? 'Updating...' : isV2 && isFull && userRsvp?.status !== 'attending' ? t('eventWaitlist.join') : 'Attending'}
+                      {!isV2 && isFull && userRsvp?.status !== 'attending' && ' (Full)'}
                     </button>
                   )}
                   

@@ -138,6 +138,10 @@ Data invariants:
 * Export/import schema and data to app-owned Postgres.
 * Validate counts and integrity (PK/FK/unique constraints).
 * Optionally dual-read/dual-write for high-risk domains.
+* Group-icon migration is available as a dry-run-first utility that copies
+  selected Supabase Storage objects into private S3-compatible storage and
+  updates only an explicitly confirmed local working database. Source objects
+  are retained; migration still requires a reviewed rehearsal before cutover.
 
 ### Phase 4: Incremental Cutover
 
@@ -358,19 +362,93 @@ Priority extraction buckets for PR-06:
      * `src/components/settings/ClanSettings.tsx`
 4. Game operations and logistics domains
    * Examples:
-     * `src/hooks/useGuildBank.ts`
-     * `src/hooks/useLootSystem.ts`
-     * `src/hooks/useCaravans.ts`
-     * `src/hooks/useFreeholds.ts`
+     * `src/hooks/useParties.ts`
 
 ### PR-06 Tracking Table
 
+Browser authentication now loads the legacy Supabase client only when a v1
+auth operation is requested. Unused direct-database auth helpers have been
+removed; public-events group lookup is owned by a backend-selecting server
+repository, with no legacy client initialization on the PostgreSQL branch.
+Standalone Compose explicitly builds the browser with `NEXT_PUBLIC_AUTH_STACK=v2`;
+runtime environment variables cannot change a Next.js public flag after build.
+Legacy server adapters remain intentionally available for current deployments.
+
 | Slice | Status | Primary owner | Supporting owners | Evidence / notes |
 | --- | --- | --- | --- | --- |
-| PR-06A Runtime decoupling | In progress | `@api-owner` | `@auth-owner`, `@qa-owner` | Priority hooks and settings/event/member surfaces |
-| PR-06B Containerized Postgres rehearsal | Not started | `@data-owner` | `@api-owner`, `@qa-owner` | `docker-compose.stack.yml`, `.env.stack.example` |
-| PR-06C Data migration + naming compatibility | Not started | `@data-owner` | `@api-owner`, `@qa-owner` | File-based dump/restore + `group` canonical naming |
-| PR-06D App cutover to canonical contracts | Not started | `@api-owner` | `@auth-owner`, `@data-owner`, `@qa-owner` | Read-first cutover, then writes, then stabilization |
+| PR-06A Runtime decoupling | In progress | `@api-owner` | `@auth-owner`, `@qa-owner` | Wave 1 target files have zero direct Supabase imports; permission, achievement, activity, citizenship, alliance, siege, freehold, caravan, guild-bank, loot, party, character transfer, subscriber resync, public recruitment/events/search, group icons, group-game configuration, FleetView/ShipsView ships, migration-banner admin status, profile reads/updates, Discord notification clients, game tracking and approved-group lookups, game-specific recruitment/ranks, and achievement sync use app APIs for both auth stacks/backends |
+| PR-06B Containerized Postgres rehearsal | In progress | `@data-owner` | `@api-owner`, `@qa-owner` | Fresh stack and snapshot-specific adoption rehearsed locally; signed Discord session, selected reads and sign-out verified. Full browser parity and production procedures remain |
+| PR-06C Data migration + naming compatibility | In progress | `@data-owner` | `@api-owner`, `@qa-owner` | 58 development tables copied via file with exact content parity; Prisma baseline replays into a fresh database |
+| PR-06D App cutover to canonical contracts | In progress | `@api-owner` | `@auth-owner`, `@data-owner`, `@qa-owner` | Wave 1 API cutover and dual-stack request identity are implemented; broader runtime, browser/OAuth, storage, realtime, worker, and operational parity remain |
+
+### Automated Readiness Evidence (2026-11-15)
+
+* Full `yarn tsc --noEmit --pretty false` passes with zero diagnostics,
+  including tests. The previous 89 diagnostics were resolved through complete
+  fixtures, correctly typed mocks, real request objects and asserted result
+  narrowing, without disabling type checks.
+* All 151 Jest suites pass (877 tests) in sequential batches of at most 25 files.
+  Loot and guild-bank stable-order assertions now exercise the server API layer
+  that owns those queries, rather than obsolete direct-query hook paths.
+* Full ESLint and the production build pass.
+* The guarded standalone runner passes 122 tests with no skips, verifies all
+  11 migrations are present with none pending in the local
+  `group_planner_rehearsal_validation` database, and runs real PostgreSQL service
+  tests plus migration/auth utility checks. It does not target production or
+  the pristine mirror. This validates synthetic fixtures, not a migrated
+  production working copy or a browser OAuth session.
+* Storage copying, signed browser/OAuth testing, working-copy data parity and
+  deployment/operational rehearsal remain separate open gates.
+
+The `common.home` key exists in all locales. The initial server-render warning
+was fixed by loading the default English translations before client-side locale
+fetching; the subsequent production build passed without that warning.
+
+### Working-Copy Rehearsal (2026-11-16)
+
+* The saved production archive was restored into the separate local
+  `group_planner` database, with no production connection or mirror writes.
+  All 58 tables initially matched the saved manifest and constraints validated.
+* After snapshot-specific baseline adoption and all standalone migrations,
+  57 data tables matched when newly added columns were excluded, and all 88
+  original migration-history entries were retained. Prisma model diff was
+  empty. Read-only services checked 15 profiles, one group and 14 membership
+  permission snapshots without Supabase credentials.
+* Later migrations had restored execution grants to the legacy service role.
+  A new migration revokes legacy-role function access, with real PostgreSQL
+  regression coverage. The validation runner passes 123 tests without skips.
+* Icon dry run found one candidate. Local MinIO did not start: Docker Hub
+  denied the configured images, and the upstream registry returned 401 in this
+  environment. No icon was copied. The production-source public anon key was
+  not present in the existing development configuration. Storage and
+  operational rehearsals remain open; no application or worker was started.
+* Garage was subsequently started in a separate local storage project using a
+  private bucket and bucket-scoped key. S3 put, get, delete, content type,
+  anonymous denial, bucket-management denial and restart persistence passed.
+  The real icon service also passed upload and retrieval with disposable
+  PostgreSQL fixtures and Garage.
+  The one legacy icon was copied into local Garage on 2026-11-16; the real
+  app service returned identical source bytes and content type. A repeat
+  dry-run and apply found no remaining candidates, and the pristine mirror
+  still matched its snapshot.
+* A quiescent local working database and Garage bucket were backed up to
+  separate files, then restored into a new local database and a separate Garage
+  instance. All 59 public-table digests, constraints, the Auth.js session
+  schema and the restored icon's hash/content type matched; the actual icon
+  service read the restored object. Anonymous object access was denied.
+  The recovery storage service was stopped after verification; its volumes and
+  recovery database remain available. No scheduler or app server was started.
+  This exercise covers the present icon objects and their content types, not
+  arbitrary S3 metadata, bucket policies, credentials or off-site recovery.
+* Standalone notification delivery now requires its own opt-in flag in addition
+  to the cron secret. Interactive standalone Discord webhooks require a separate
+  opt-in and fail explicitly while disabled. Achievement and ship jobs also
+  default to disabled. Route and worker tests use stubbed outbound requests;
+  copied destinations must be reviewed before enabling either delivery path.
+* No database realtime subscriptions were found in current source or the
+  committed baseline. Hooks load and refresh data, but do not guarantee
+  automatic updates in another open session. Browser parity must verify the
+  intended refresh behaviour before declaring realtime requirements satisfied.
 
 ### PR-06A First Work Slice (Wave 1 - Locked)
 
@@ -393,6 +471,8 @@ Current inventory evidence (captured 2026-05-24):
 * Settings components with direct imports: 5
 * App pages with direct imports: 3
 * View components with direct imports: 5
+
+Latest Wave 1 verification: the ten target files have **zero direct `@/lib/supabase` imports**. Permission, achievement, activity, node-citizenship, alliance, siege, freehold, caravan, guild-bank, loot, party, character-transfer, subscriber-ship-resync, group-game configuration, FleetView/ShipsView ship operations, and migration-banner admin status use app APIs; `apiFetch` supplies v1 bearer authentication and v2 uses Auth.js sessions. Migration status is admin-gated on both data backends, including linked legacy identities. Group permissions, bank minimum roles, group-scoped loot character/siege checks, party creator/character scope, and administrator-only character transfers are enforced server-side. PostgreSQL retains transactional balance, audit and bulk-award behavior. The previous full run passed all 148 Jest suites (969 tests) in bounded batches; the latest party and character-focused tests pass 37 tests across 11 suites. The single-command full Jest run exceeds the default Node heap and exits with an out-of-memory error, so keep bounded batches as the test strategy.
 
 Wave 1 acceptance checks:
 
@@ -491,44 +571,839 @@ Safety rules:
 * Do not perform direct source->target streaming writes.
 * Always export to a local file first, then restore from file.
 
-Example flow (PowerShell):
+The guarded snapshot procedure in [README.md](../README.md#standalone-postgresql-rehearsal-work-in-progress)
+exports a source snapshot to files, disconnects, and restores into an empty
+local database. It verifies table digests and constraints and preserves the
+pristine mirror. An imported schema has no Prisma migration metadata: do not
+run migrations or mark the baseline applied without validating that specific
+snapshot and rehearsing adoption on a separate working copy. A general
+production adoption and rollback procedure still needs to be established.
+The 2026-12-01 snapshot already contains game-scoped banks, WoW skills and
+objects created by later standalone migrations. Blindly adopting the baseline
+and replaying every migration remains unsafe. For this snapshot only, a separate
+local icon-working clone was compared with the fresh standalone schema and
+migration history. The already represented baseline, migrations 003–009 and
+013–014 were marked applied; migrations 002, 010–012 and 015 then ran normally.
+Migration 015 restored a missing webhook-log game guard.
 
-1. Start stack.
+The adopted clone matched 57 source application-table digests with new columns
+excluded, including all 12 characters with recorded WoW skills. The original
+migration history was preserved, Prisma reported no model differences, and
+read-only services verified 23 profiles and 22 permission snapshots. A separate
+file backup was restored to a new local database; all 59 public-table digests,
+Auth.js table inventory, constraints, migration status and legacy-function
+privileges matched. This is evidence for that local snapshot, not a general
+production adoption or recovery procedure.
+
+On 2026-12-03, the original 2026-12-01 production-public archive was restored
+again to a newly created local PostgreSQL container on an internal network;
+only a temporary loopback-bound TCP proxy connected it to the host. The saved
+restore list matched the archive and omitted only the reviewed foreign key to
+Supabase Auth. That rehearsal recorded all 58 public-table counts and digests
+as matching the saved source manifest, and the archive hash was unchanged. A
+later fresh restore initially appeared to contradict that result, failing first
+at `members` despite a matching row count. The mismatch was reproducibly caused
+by session `TimeZone`: hashing under `America/Los_Angeles` differed in 21 of 58
+tables, while hashing the same restored rows under UTC matched all 58 saved
+source digests, including `members`. The saved source and target manifest files
+are byte-for-byte identical. `readTableManifest` now sets UTC before hashing so
+timestamp-with-time-zone values serialize consistently across sessions. This
+resolves the digest discrepancy for this archive; it does not prove that the
+historical snapshot is current production data or establish auth/ACL parity.
+
+On a separate clone, an earlier snapshot-specific adoption sequence recorded
+all 15 Prisma migrations completing with no model diff. A fresh migration
+sequence then verified the legacy-history rows for
+`021_delete_group_game.sql`, `024_game_scoped_guild_banks.sql`, and
+`027_wow_character_skills.sql`, along with their corresponding objects. The
+bank migration's two unique constraints, seven triggers, three functions and
+all 52 named seed resources were present. Only after those checks, the clone
+marked the baseline and Prisma migrations `20261103000700`,
+`20261103001300`, and `20261103001400` applied; `prisma migrate deploy`
+successfully applied the other 11 migrations. This is a validated mapping for
+this snapshot, not a general rule to mark legacy migrations applied. The fresh
+sequence did not rerun the model diff, data parity checks or application
+services. In a separate fresh restore, the full read-only production mirror
+checker passed after manifest hashing was normalized to UTC: all 58 table
+counts and digests matched, constraints were valid, Supabase login tables were
+absent, and the private RPC grant was revoked. Read-only application parity
+passed for 23 profiles and one group without Supabase credentials. Permission
+service parity was explicitly skipped because this historical snapshot lacks
+the standalone event-permission columns; 22 membership rows were not changed.
+On a separate fresh clone, the snapshot-specific legacy migration mapping let
+all remaining Prisma migrations deploy; status reported no pending migrations.
+With the current permission columns present, permission-service consistency
+checks passed for all 22 memberships, including trial-role override/default
+checks for two memberships. These checks use historical snapshot data and do
+not prove parity with current Supabase RLS or current production state. No
+application server, scheduler or notification delivery was started. The
+archive hash remained unchanged, and the disposable databases and temporary
+manifest copy were removed.
+
+On 2026-12-04, the clean synthetic recovery rehearsal was rerun from an empty
+disposable PostgreSQL and Garage pair. It compared schema evidence, adopted the
+public baseline, applied all 14 subsequent Prisma migrations, imported a
+checksummed synthetic icon bundle, and verified the application icon service.
+It then restored database, roles and Garage volumes into new containers and
+verified table digests, the Auth.js fixture, icon bytes and content type, and
+anonymous denial. The run did not use the historical production snapshot or
+test its schema adoption; it does not establish current-schema compatibility,
+live authentication, deployment, cutover or rollback readiness.
+
+This archive is a historical application-data snapshot, not the current
+production state. It excludes Supabase Auth users and sessions and was dumped
+without source owners or ACLs, so this rehearsal does not prove production
+role or permission parity. It also does not test a coordinated icon export,
+live authentication, current schema adoption, or cutover and recovery on the
+eventual destination.
+
+With Discord delivery and scheduled jobs disabled, a local browser signed in
+through Discord against the adopted clone. Its session matched the existing
+profile and admin membership; group, permissions, WoW character, bank and
+character-export reads succeeded. All 37 exported characters retained their
+skill arrays, including 12 with recorded skills. After rebuilding, migration
+status reported no pending migrations and the WoW characters page showed no
+pending banner. Sign-out invalidated the session, and replaying its old cookie
+could not access protected groups. This was a read-focused smoke test, not full
+browser parity or a production cutover rehearsal.
+
+A separate disposable database and local app server were exercised with
+synthetic Auth.js database sessions. Authenticated WoW character creation,
+editing, skill export and bank currency writes succeeded; unauthenticated and
+non-member requests were denied. No Discord OAuth or outbound delivery was
+used for that write test.
+
+On 2026-12-04, a separate copy of the uncommitted worktree was compared with
+`origin/main` at `5f8536f`. The overlapping event, character, guild-bank and
+authentication changes retain standalone adaptations alongside the reviewed
+upstream behavior. A no-commit merge in an independent local clone exposed 15
+conflicted files; resolving those with the corresponding current worktree files,
+then copying the remaining worktree changes and deletions, left no unmerged
+paths in that clone. The resulting working files passed all 164 Jest suites
+(1,019 tests), TypeScript checking and translation synchronization with
+synthetic endpoints. The tested working files include unstaged changes and are
+not the same as the simulated merge index. This is not a complete proof of
+parity: no new production-data rehearsal was performed.
+
+On 2026-12-05, the reconciled work was saved in a checkpoint and `origin/main` at
+`5f8536f` was merged locally in `99bfe14`. The actual merge passed all 164
+Jest suites (1,019 tests), TypeScript, ESLint and translation synchronization.
+A fresh synthetic PostgreSQL and Garage rehearsal on that commit adopted the
+baseline, applied the subsequent migrations, imported icons, and restored
+database, roles and icons into isolated containers. Local Restic backup,
+verification, failure and exact-snapshot recovery also passed. This did not
+rehearse current production data, live authentication, deployment or cutover.
+
+On 2026-12-08, a synthetic staging stack was deployed to the Docker host from
+`99bfe14` plus the then-uncommitted reconciliation worktree changes. A fresh
+PostgreSQL database applied all 15 Prisma migrations, and the app returned a
+synthetic public group and an anonymous v2 session. Garage object writes,
+reads and anonymous denial passed. The app, database and Garage use an internal
+network; a separate proxy binds only to host loopback. The app was also reached
+through an SSH tunnel. Restart policies are configured and the services were
+recreated and checked, but a host reboot was not rehearsed.
+
+The staging stack uses synthetic credentials and fixtures, including invalid
+Discord credentials; it does not demonstrate interactive OAuth. It is not a
+deployment of `develop` or `main`, and neither automated deployment nor
+production backups, monitoring, DNS changes or cutover were performed.
+
+After this work reaches `develop`, CI is configured to build the standalone
+v2 image and publish it to GitHub Container Registry with the commit SHA as
+its tag, only after the standalone, test and build jobs pass. The separate
+restricted deployment job is disabled until explicitly enabled. Registry
+access, the deployment job, development secrets, HTTPS and interactive
+Discord OAuth remain to be provisioned and tested separately; see the
+[development deployment guide](DEVELOPMENT_DEPLOYMENT.md).
+
+The development Compose configuration was also rehearsed locally with an
+isolated synthetic PostgreSQL database and Garage bucket: all 15 migrations,
+the anonymous v2 session, authenticated icon read/write, anonymous object
+denial, loopback-only app port and internal database/storage network passed.
+This did not exercise the GitHub publishing or SSH deployment path, real
+Discord OAuth, external HTTPS or existing development data.
+
+On 2026-12-10, the installed development Compose and Garage configuration also
+passed those checks on the Docker host with separate disposable resources and
+the earlier synthetic staging image. The fixture resources were removed and
+the existing staging stack remained available. This did not test the current
+uncommitted application changes, a GitHub-published image or deployment job.
+
+### Cutover and Recovery Gates
+
+The local restore exercise is evidence for one snapshot, not an approved
+production runbook. Before a production switch:
+
+For this hobby project, self-hosted storage is the working assumption; managed
+S3 is not assumed to be affordable. No self-hosted S3-compatible backend is
+currently approved: the MinIO Compose option was removed because its upstream
+container images are no longer published. Garage remains a self-hosted
+candidate: its ordinary object operations and private icon service were
+rehearsed, and a separate import mode supports its lack of conditional writes
+under an explicitly isolated writer window. Database and storage choices are
+independent. Keep the local-only transfer guards and generic importer's
+conditional-write checks in force. Backup, restore and monitoring checks are
+still required before any backend is treated as production-ready.
+
+#### Disposable recovery and monitoring rehearsal
+
+On 2026-12-10, the local disposable recovery rehearsal passed again with
+synthetic fixtures: baseline adoption, subsequent migrations, icon transfer,
+role and database restore, private storage checks, online backup, Restic
+snapshot history and corruption detection. This used only local disposable
+resources; it did not test the current live database or production backups.
+The standalone validation also applied all 15 migrations to a separate fresh
+synthetic database and passed 138 checks; its Garage-dependent check was
+skipped in that run and passed in the separate recovery rehearsal.
+
+On 2026-12-03, a synthetic-only rehearsal adopted the known public baseline,
+applied the remaining Prisma migrations, and imported icons into an isolated
+Garage bucket. During a fixture write freeze it exported PostgreSQL global
+roles and the complete database separately, stopped Garage, and archived both
+its metadata and data volumes. A manifest recorded byte lengths and SHA-256
+hashes. The artifacts passed integrity and freshness checks before restoration
+into separate new PostgreSQL and Garage containers. Public-table digests,
+an Auth.js fixture, a role and its table grant, icon bytes and content type,
+application icon reads and anonymous denial matched after restore.
+
+The rehearsal exports roles with `--no-role-passwords`: actual login passwords
+and other credentials must be provisioned separately during recovery.
+PostgreSQL role-membership grants can require the original bootstrap superuser
+as grantor. The synthetic restore therefore uses the same bootstrap role and
+omits only its known, already-existing `CREATE ROLE` statement from a copy of
+the verified globals dump. A real restore must review its own roles and
+grantors rather than assuming this fixture-specific adjustment applies. The
+Garage archive contains its metadata and keys; a real backup would need
+restricted access, encryption, retention and a separately tested off-site
+copy. Hashes detect accidental changes but do not authenticate the manifest.
+This exercise validates one synthetic baseline and stopped single-node Garage,
+not the production dump, live schema, bucket configuration on another
+destination, off-site storage, or a recovery-time target.
+
+#### Online backup investigation
+
+PostgreSQL can take a consistent `pg_dump` while applications read and write.
+On 2026-12-03, a disposable PostgreSQL and Garage test demonstrated why that
+alone is insufficient: a read-only database snapshot retained an icon
+reference while a concurrent application update replaced the icon and deleted
+the referenced object. The new icon remained readable, but the object needed
+to restore the snapshot returned 404. No real data or existing containers were
+used.
+
+The application now retains replaced icons and uploads whose database update
+outcome is uncertain. A local-only synthetic rehearsal takes a PostgreSQL dump
+using an exported snapshot and copies the exact icons referenced by that
+snapshot through Garage's S3 API. During the backup it replaces an icon without
+stopping the source, then restores the database, roles and snapshot icons into
+fresh containers. Public-table digests, Auth.js fixtures, application icon
+reads and anonymous denial are verified. A missing object fails the backup
+without publishing a completed manifest. Unsupported external references also
+fail closed. A simulated public bucket is refused before icon upload.
+
+The logical backup contains `globals.sql`, `database.dump`, `icons.json` and a
+checksummed manifest. It recreates the bucket and credentials rather than
+restoring Garage metadata. It fails on external or unsupported icon URLs; it
+does not back up arbitrary buckets. All other object writers and deletion paths
+must respect the retention rule, and role changes need separate coordination.
+Old and uncertain uploads currently accumulate without automatic cleanup, so
+capacity must be monitored. Garage's metadata snapshot alone is not a complete
+object-data backup.
+
+The disposable rehearsal also encrypts the four backup files together using
+a freshly generated synthetic AES-256-GCM key, uploads the encrypted object to
+a separate private Garage bucket, downloads and authenticates it, and restores
+from the decrypted files into fresh PostgreSQL and Garage containers. A wrong
+key, altered ciphertext and an incomplete source are rejected. The encryption
+key is temporary and the fixture format is not a production backup format.
+
+An optional local rehearsal uses Restic 0.20.0 as a candidate standard
+encrypted repository format. It creates a unique repository in the disposable
+Garage backup bucket with a temporary synthetic password, backs up the four
+online-backup files, checks all repository data, rejects an incorrect password,
+and verifies the hashes of a scoped restore. The restored files are then used
+for the isolated PostgreSQL and Garage recovery. A separate disposable
+repository exercises two successive snapshots: each restores the appropriate
+changed, added, deleted and unchanged files. The check detects a deliberately
+altered data pack and passes again after the original bytes are restored. This
+demonstrates detection, not automatic repair or a retention policy. The test
+uses a locally supplied Restic binary; the binary used for the rehearsal matched
+the published release checksum, but its authenticity was not independently
+verified.
+
+On 4 December 2026, a separate smoke test used Restic 0.20.0 and a temporary
+password with a synthetic text file in a uniquely generated prefix of a test
+Cloudflare R2 bucket. Repository initialization, backup, `check --read-data`,
+restoration by the uploaded snapshot ID and byte comparison succeeded. The
+test deleted its own prefix objects and confirmed the prefix listing was empty;
+it did not verify object version history or other bucket contents. This was
+not a database recovery, a test of the daily runner against R2, or a test of
+production keys, retention, recovery permissions, scheduling or costs.
+
+The same rehearsal uses a separate read-only Garage credential to restore and
+hash-check the four files. A normal restore fails because it cannot create a
+repository lock; `--no-lock` succeeds while the fixture repository is idle.
+Skipping the lock removes protection against concurrent repository changes.
+Any real read-only recovery procedure must first stop and independently verify
+that all backup and maintenance processes are stopped, especially pruning.
+Read-only recovery permissions and locking have not been tested against R2.
+
+The optional rehearsal also runs a local-only daily backup prototype twice. It
+exports the database and referenced icons, validates the local manifest,
+uploads to Restic, checks repository data, restores the exact uploaded snapshot,
+and compares its files before atomically updating a local last-success marker.
+The marker records the snapshot ID and path, the database transaction start
+(a conservative snapshot boundary), and verification time. A lock rejects
+overlapping runs; a lock left by a crash requires an
+operator to confirm no run is active before removing it. Local plaintext staging
+is removed after each run, but a crash can leave staging behind.
+Online-manifest freshness checks use the snapshot boundary when present. For
+older manifests without it, they warn and use the completion time, which can
+understate the age of recoverable data.
+
+A denied upload and a corrupted repository both cause the prototype to fail
+without changing the previous success marker. A failed verification can still
+leave a newer, unverified Restic snapshot in the repository: recover using the
+marker's exact snapshot ID, not `latest`. The daily prototype's marker itself
+is local and is not protected or recoverable off-site. The restored daily
+snapshot was also used to recover the synthetic PostgreSQL and icon fixtures
+in fresh containers. This tests neither an actual scheduler nor operator alert
+delivery.
+
+An optional R2 leg starts with that locally recovered daily snapshot, uploads
+its four synthetic files to a new Restic repository in the test bucket, checks
+all data and compares a restore. It then publishes a tagged marker snapshot in
+the same encrypted repository, deletes the local marker copy, and recovers the
+marker after another, newer data snapshot has been written. The recovered marker
+selects the exact verified data snapshot, which is restored and hash-checked.
+The marker shares the repository's failure and credential domain; any repository
+writer can publish a marker, and pruning or loss of the repository can remove it.
+The rehearsal then wrote and verified a newer
+synthetic data snapshot, changed the Restic password in memory, and attempted
+to publish a marker for that snapshot. Restic rejected the repository access;
+the tagged marker snapshot list stayed unchanged and the prior marker restored
+byte-for-byte. This proves preservation for this wrong-password failure after
+data verification, not for provider outages, other failure points or
+independent marker recovery. The unmarked data snapshot may remain in the
+repository and requires an explicit recovery/cleanup policy. The separate
+retention rehearsal below tests one tagged recovery-anchor policy.
+
+On 5 December 2026, the same test-bucket leg also ran the shared daily fixture
+logic directly against its generated R2 repository. It exported the disposable
+database and current icon, verified and restored the exact snapshot, and
+recovered a separately published marker from that repository. A deliberately
+incorrect Restic password was rejected and did not update the local success
+marker. The recovered daily snapshot was restored into fresh PostgreSQL and
+Garage containers and checked against the post-replacement source fixture,
+including roles, Auth.js, application-served icon bytes and anonymous denial.
+The standalone daily entry point remains loopback-only; this separate opt-in
+fixture is not a production runner or scheduler. Cleanup confirmed that the
+generated R2 prefix had no current objects or multipart uploads.
+
+The same rehearsal tags the initial data snapshot and its marker as
+`gp-recovery-anchor`, creates a newer unanchored data snapshot, then runs
+`forget --keep-last 1 --keep-tag gp-recovery-anchor --group-by '' --prune`.
+It confirms that only the newest data, anchored data and marker snapshots
+remain, reads all repository data, and restores and hashes the anchored
+snapshot. This demonstrates that Restic can preserve this tagged marker/data
+pair under this explicit disposable policy. It does not configure or approve
+production retention, prove behavior under another writer's policy, or address
+independent marker/key recovery.
+
+Another synthetic test dated snapshots 31, 29 and zero days before the newest
+snapshot and ran `forget --tag gp-retention-window --keep-within 30d --group-by
+'' --prune`. The 31-day snapshot was removed, the 29-day and newest snapshots
+remained, and the 29-day data and its accompanying verification file restored.
+The window is measured from the newest snapshot, not the current wall clock;
+this is not proof of a rolling production policy after missed backups. The
+verification file and data were in one synthetic snapshot, unlike the separate
+daily data and marker snapshots. Retention for those separate snapshots, other
+writers and the actual production bucket remains unproven.
+
+The latest R2 run backed up 64 MiB of random synthetic bytes in 8.3 seconds,
+checked all repository data in 4.6 seconds and restored the bytes in 5.1
+seconds. These are single-run transport timings, not application backup
+duration, memory use, cost estimates or recovery targets. The small database
+fixture, random data and network conditions are not representative of a real
+workload.
+
+In the test bucket, R2 returned different opaque upload IDs in multipart create
+and list responses for the same key. Aborting the listed ID removed the upload
+identified by the original ID. The fixture checks its synthetic upload by key
+and verifies that the original ID no longer exists after cleanup; it does not
+assume those IDs are identical.
+
+`scripts/check-backup-monitor.mts` checks the last-success marker's format,
+snapshot ID, path and capture/verification timestamps against a configured
+freshness limit. On failure it can POST a fixed, non-secret event to a loopback
+HTTP alert sink; non-2xx responses and delivery timeouts fail visibly. The
+disposable test exercised missing, stale and invalid markers and a rejecting
+alert sink. An opt-in Discord-format payload was also sent to a loopback mock,
+which accepted it or returned a simulated HTTP 429; both the rate-limit failure
+and rejection of an actual Discord URL were verified. The monitor does not
+retry rate-limited alerts. It intentionally rejects non-loopback destinations:
+this proves local notification plumbing only, not an operator's email, chat,
+or paging route. A production integration must use an approved destination
+with authentication, transport security and independently tested delivery.
+The marker is not cryptographically authenticated, so the monitor is not proof
+that a remote repository is available or restorable.
+
+This is a disposable local prototype, not an automated production backup.
+The custom fixture archive is held in memory and limited to 64 MiB. Production
+scaling also needs work: the online exporter reads dump files and accumulates
+icon data in memory, while the daily prototype reads all repository data and
+restores every file on each run. Its memory use, runtime and R2 request costs
+have not been assessed for real data.
+
+Production key storage and recovery, daily-runner integration with Cloudflare R2,
+scheduling, alert delivery, destination-specific recovery and retention
+enforcement across all writers are not implemented or proven. Role passwords
+and other credentials still need separate recovery. A complete production
+process must test these gates and the actual destination before use.
+
+Restic's password is essential to recovery: losing it makes the repository
+unreadable. The password and R2 access credentials need separate, recoverable
+storage and access procedures. Snapshot retention and deletion protection
+also require a design: Restic's `forget` and `prune` remove repository objects,
+while R2 bucket locks can block deletion and overwriting. Do not apply a blanket
+lock or lifecycle policy to a repository without testing backups, locking,
+retention, pruning and recovery together against the chosen R2 configuration.
+Bucket administrators can remove R2 lock rules, so access separation matters.
+The operator selected Cloudflare R2 as the intended production backup
+destination, with a separate production bucket; the existing test bucket remains
+test-only. No production bucket has been configured or accessed. Its name,
+credentials, access separation, and destination-specific recovery and retention
+tests remain outstanding.
+The operator selected a daily backup cadence and 30-day retention. A successful
+daily schedule implies roughly a 24-hour recovery point interval; a missed run
+increases possible data loss. RTO is not currently a priority and remains
+undefined. The selected alert channel is a Discord webhook. GitHub Secrets are
+the intended store for deployment automation's R2 access/storage credentials;
+the exact secret scope and separate emergency recovery for the Restic password
+remain to be designed. The Discord webhook URL is also a credential and must be
+stored as a secret. These choices do not configure a schedule, webhook, GitHub
+workflow, bucket, lifecycle rule or production credential. Destination-specific
+backup, prune, restore and alert-delivery tests remain necessary before use.
+
+Run the disposable rehearsal on Windows with PowerShell 7, PostgreSQL 17
+client tools, Node, Yarn, Docker Desktop's local Linux engine and the pinned
+Garage, PostgreSQL and Alpine images already cached:
 
 ```powershell
-Copy-Item .env.stack.example .env.stack
-docker compose -f docker-compose.stack.yml up --build -d
+.\scripts\rehearse-garage-recovery.ps1
 ```
 
-1. Export from Supabase Postgres to file.
+To include the optional Restic test, set `GP_RESTIC_REHEARSAL_BINARY` to the
+absolute path of a locally supplied Windows Restic executable before running
+the same command. The default rehearsal does not require Restic.
+
+For the optional R2 leg, also set `GP_R2_REHEARSAL` to `1` and provide
+`GP_R2_TEST_ACCOUNT_ID`, `GP_R2_TEST_BUCKET`, `GP_R2_TEST_ACCESS_KEY` and
+`GP_R2_TEST_SECRET_KEY` in the process environment. Use a dedicated test bucket
+and credentials only; never put credential values in this document or source
+control. The R2 leg creates a unique repository prefix, deletes only its own
+objects and aborts its own incomplete multipart uploads, then verifies both
+listings are empty. It does not configure production storage.
+
+The script uses generated credentials, random loopback ports and new containers
+and anonymous volumes. It does not pull images or touch existing containers.
+It cleans up its own containers, volumes and synthetic temporary files; a
+cleanup failure reports the affected resources. The capacity thresholds and
+one-hour backup age inside the rehearsal are fixture values, not production
+recommendations. It does not connect to a production database or read its dump.
+
+`scripts/check-storage-readiness.mts` checks an HTTPS S3 endpoint's live TLS
+certificate expiry, authenticated object access and anonymous denial. The
+local Garage overlay is HTTP, so a separate HTTPS endpoint is needed to run it
+against Garage. TLS trust, hostname verification, certificate-expiry
+thresholds, credentials, missing objects and anonymous exposure passed or
+failed as expected against a local HTTPS fixture. This does not verify a
+configured Garage TLS deployment or any production endpoint.
+
+`scripts/check-garage-capacity.mts` checks Garage's authenticated Prometheus
+`garage_local_disk_avail` metrics for both data and metadata. It requires
+`GARAGE_METRICS_URL`, `GARAGE_METRICS_TOKEN`, `GARAGE_MIN_DATA_FREE_BYTES` and
+`GARAGE_MIN_META_FREE_BYTES`. Plain HTTP is allowed only on loopback; remote
+metrics require HTTPS. The disposable Garage instance denied anonymous metrics
+and passed both normal and deliberately impossible capacity thresholds. The
+existing Garage overlay does not enable its admin or metrics API. If metrics are
+enabled later, require a token, restrict network access and protect transport;
+do not expose the admin endpoint publicly.
+
+`scripts/check-backup-readiness.mts` checks the rehearsal's completed
+`manifest.json`, the hashes and lengths of its required `globals.sql`,
+`database.dump` and `garage.tar` files, backup age and free space at a selected
+filesystem path. Set `BACKUP_DIRECTORY`, `BACKUP_CAPACITY_PATH`,
+`BACKUP_MAX_AGE_SECONDS` and `BACKUP_MIN_FREE_BYTES`; no thresholds are
+defaulted. Tests covered stale, incomplete and corrupted backups and low
+capacity. The selected filesystem is not automatically Garage's data or
+metadata volume. The checker is not a backup scheduler or proof of a
+consistent, authentic or restorable backup.
+
+These checks and `scripts/check-backup-monitor.mts` return a failure exit on
+invalid configuration, failed checks or failed alert delivery. The freshness
+monitor can POST either its event JSON or Discord-compatible `content` payload
+to a loopback-only HTTP test sink; the sink's non-2xx response (including a
+simulated Discord 429) makes the check fail. Tests exercised stale and missing
+markers, invalid data, low capacity, expired certificates and alert rejection.
+The tests prove that a scheduler could observe a nonzero result and that the
+local mock receives a payload. No scheduler, heartbeat or operator destination
+has been configured, and the monitor deliberately refuses real Discord URLs.
+Consequently, no failure has been shown to reach an operator. Before production,
+an approved runner must execute the checks, forward failures and timeouts to
+the selected Discord webhook, alert independently when a successful run is
+missing, and pass an end-to-end notification test. Capacity limits, backup
+frequency and recovery targets remain to be set for that deployment.
+
+#### Read-only adoption evidence
+
+`scripts/check-adoption-schema.mts` captures or compares a hash of the public
+schema dump, PostgreSQL and `pg_dump` versions, installed extensions and the
+exact local Prisma migration files. Set `ADOPTION_DATABASE_URL` and use:
 
 ```powershell
-pg_dump "<SUPABASE_POSTGRES_URL>" --data-only --no-owner --no-privileges --file supabase-data.sql
+node --import tsx scripts\check-adoption-schema.mts --capture .backups\reviewed-schema.json
+node --import tsx scripts\check-adoption-schema.mts --compare .backups\reviewed-schema.json
 ```
 
-1. Restore into containerized Postgres.
+The reference must come from the specific snapshot whose adoption plan was
+reviewed; preserve and protect it against modification. The command only reads
+the database and never adopts or applies migrations. A mismatch fails closed;
+an exact match is not proof of safe adoption. The dump excludes ownership and
+ACLs, and this check does not verify data, external dependencies or function
+privileges. Review those separately and confirm the current live source schema
+and data after the write freeze. Schema dumps can vary between PostgreSQL
+versions or providers; differences require investigation, not an override.
+Remote connections require certificate-verified TLS; custom CA configuration
+must be supplied to both Node and `pg_dump`.
+
+A read-only comparison of the local snapshot-derived working schema matched its
+own captured evidence and rejected a different local schema. The earlier
+file-based restore exercise remains the recovery evidence for that snapshot;
+this comparison does not replace a destination-specific recovery drill.
+
+On 5 December 2026, the disposable migration-readiness rehearsal started with
+fresh local PostgreSQL and Garage containers. It installed the public baseline,
+ran read-only adoption comparison including intentional schema-drift detection,
+marked that baseline applied only in the disposable database, and successfully
+deployed the remaining 14 Prisma migrations. The Garage icon-transfer test
+imported a synthetic checksummed bundle, verified collision, privacy,
+conditional-write and exclusive-writer behavior, then served the imported bytes
+through the application icon service. A separate fresh PostgreSQL/Garage
+restore verified the synthetic schema, roles, Auth.js rows, application
+records, icon bytes and anonymous object denial. All created containers,
+anonymous volumes and temporary fixture files were cleaned.
+
+This rehearsal proves the tested baseline and migrations work against this
+synthetic empty destination; it does not prove that the current production
+snapshot can safely adopt that baseline or apply all 14 migrations. Production
+schema and permissions must be compared against a reviewed, current snapshot,
+and any drift or pre-existing migration must be investigated before a
+production-specific adoption plan. No production source, destination, credentials,
+or services were accessed or changed.
+
+#### Portable icon transfer workflow
+
+The first implementation exports a checksummed bundle from the local database
+snapshot and selected public Supabase Storage bucket, then imports it into the
+disposable `group_planner_rehearsal_validation` or
+`group_planner_icon_transfer_validation` database and local Garage. The
+original `--plan` and `--import` commands still reject non-local targets.
+The separate `--plan-destination` and `--import-destination` commands accept
+provider-neutral PostgreSQL and path-style S3-compatible destinations with
+explicit review and additional safeguards. Source reads and bundle creation
+must finish before destination writes begin.
+
+With `ICON_TRANSFER_DATABASE_URL`, `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`,
+`S3_ACCESS_KEY` and `S3_SECRET_KEY` configured, first run:
 
 ```powershell
-Get-Content supabase-data.sql | docker exec -i guild-planner-db psql -U postgres -d guild_planner
+node --import tsx scripts\transfer-group-icons.mts --plan-destination .backups\icon-bundle
 ```
 
-1. Validate target data.
+Review the displayed database, endpoint, bucket and bundle inventory. Only
+after separate destination-write approval, set `ICON_TRANSFER_APPROVAL` to
+the displayed digest and run the same command with `--import-destination`.
+The digest binds the destination and manifest, but is not an authorization
+system. Remote PostgreSQL requires `sslmode=verify-full` and an actually
+encrypted connection; remote S3 endpoints require HTTPS. Source Supabase
+endpoints are rejected. Local destinations must be approved disposable
+database and storage pairs. Review DNS, credentials and provider isolation:
+hostname checks cannot identify an alias pointing back to the source.
+
+The destination importer checks conditional `If-None-Match` and `If-Match`
+behaviour with harmless temporary objects before touching icon keys. For each
+icon it checks anonymous access using a harmless probe at the intended key
+before conditionally replacing it with the icon, verifies bytes and content
+type, checks anonymous denial again, then conditionally updates the database.
+It refuses collisions and retains objects or probes after uncertain failures
+for inspection. These checks do not prove complete bucket policy, encryption,
+access controls for other principals or safety against concurrent policy
+changes. Freeze writes and bucket-policy changes throughout the transfer.
+
+The pinned Garage v2.3.0 image ignores `If-None-Match`, so the generic
+destination importer still fails closed. For Garage, use the separate
+`--plan-garage-destination` and `--import-garage-destination` modes. Review the
+Garage-specific approval digest, then set `ICON_TRANSFER_EXCLUSIVE_BUCKET` to
+the exact destination bucket name as an explicit acknowledgement before import.
+The digest for the generic mode cannot approve Garage mode.
 
 ```powershell
-docker exec -it guild-planner-db psql -U postgres -d guild_planner -c "SELECT COUNT(*) FROM groups;"
-docker exec -it guild-planner-db psql -U postgres -d guild_planner -c "SELECT COUNT(*) FROM members;"
+node --import tsx scripts\transfer-group-icons.mts --plan-garage-destination .backups\icon-bundle
+# After review and establishing isolation:
+$env:ICON_TRANSFER_APPROVAL = 'REPLACE_WITH_GARAGE_PLAN_DIGEST'
+$env:ICON_TRANSFER_EXCLUSIVE_BUCKET = $env:S3_BUCKET
+node --import tsx scripts\transfer-group-icons.mts --import-garage-destination .backups\icon-bundle
 ```
 
-1. Run app gates against stack.
+**Garage import requires a genuinely exclusive bucket writer window.** Use a
+new private bucket; stop the app, all other importers, jobs and administrative
+writes, and prevent any other credential or process from writing or changing
+the bucket policy until the import has finished. Use a direct PostgreSQL
+connection, not a transaction-pooling proxy. The importer takes a session
+advisory lock in the destination database and checks it before writes, so
+Garage imports using that same database cannot run simultaneously. The lock
+cannot stop the app, the generic importer, other databases, independent S3
+clients, or an in-flight write after a lost connection. The environment
+acknowledgement does not enforce isolation. If exclusive access cannot be
+established and maintained, do not use this mode.
 
-```powershell
-yarn build
-yarn lint
-yarn test --runInBand --silent
-```
+Within that window the importer checks for an existing object before writing,
+refuses unexpected collisions, verifies a harmless privacy probe before
+uploading the icon, checks read-back and anonymous denial, and updates the
+database only if the previous reference still matches. Probes and completed
+objects are retained for safe retry. An interrupted or uncertain write must
+be reconciled before resuming; never delete a possibly referenced object.
+These checks do not replace bucket-policy review or prevent other writers.
+The original local-only importer remains available for Garage rehearsals.
+
+On 2026-12-03, the pinned Garage image and a fresh disposable PostgreSQL
+database passed synthetic import, collision, retained-probe and completed-object
+retries, simultaneous importer attempts, anonymous denial and application
+read-back tests. A simulated public bucket was refused before icon upload.
+This tests cooperating importers and the isolated fixture, not exclusivity
+against arbitrary S3 clients or any real destination.
+
+1. Freeze source writes, including icon uploads, and ensure the database
+   snapshot and icon references describe the same point in time. Export source
+   icon bytes and content types into a protected bundle. Its manifest records
+   checksums, object keys, URL hashes and unchanged/external references without
+   copying full legacy URLs. Source reads finish before import writes begin.
+2. Verify the complete bundle and exact destination group-icon inventory
+   before any writes. Upload objects, verify bytes and content types by reading
+   them back, then conditionally update group references. The deterministic
+   object key and conditional update make retries idempotent. Uncertain update
+   outcomes retain objects for reconciliation; no automatic deletion risks
+   removing an object that may now be referenced.
+3. Verify every reference resolves to the intended private object and anonymous
+   access is denied. Retain the protected bundle and evidence according to an
+   approved policy. Add and rehearse adapters for each selected managed or
+   self-hosted destination without relaxing local guards in the rehearsal tool.
+
+The synthetic bundle and local Garage/PostgreSQL import have regression
+coverage. On 2026-12-01, the production Supabase Storage source was read-only
+exported against one legacy icon reference from a local production-mirror
+snapshot. A dedicated disposable database was cloned from the pristine mirror;
+the transfer bundle contained one 210,237-byte PNG. Import verified the
+destination bytes and content type through both S3 read-back and the actual
+application icon service. A repeat import verified the existing object and
+reference without copying again, and an anonymous object-store request was
+denied (HTTP 403). No writes were issued to production or the mirror.
+
+This validates one icon from one snapshot, not a complete migration or
+cutover. The source database was a local snapshot, not a coordinated live
+production write freeze; production adapters and infrastructure-specific
+backup/restore drills remain cutover blockers. Bundles contain private
+application data and require protected storage.
+
+#### Cutover checklist
+
+The Supabase compatibility API creates groups using migration
+`029_atomic_group_creation.sql`. Apply and verify that migration before
+deploying this API to any Supabase-backed environment. It is not applied by
+the standalone Prisma migration runner; do not make a live database change
+without separate approval.
+
+The reconciliation worktree scopes both bank backends by game. Legacy resource,
+currency and fulfilment mutations use the service-only transactional RPC in
+Supabase migration 028; it also revokes direct client bank writes and the older
+bank mutation RPCs, which could bypass API permissions. Deploy that migration
+and the API together under a coordinated bank-write pause: either ordering
+temporarily breaks bank writes from an old or new client. Confirm the live
+service role's schema usage and table privileges before deployment; the local
+snapshot was restored without source ACLs.
+
+Migration 028 and its permission, rollback and scope tests were exercised on a
+separate production-snapshot clone with local service-role schema usage granted
+only within the test transaction. The 57 application table digests remained
+unchanged; the clone gained one migration-history entry. This is not a
+production-snapshot Prisma adoption procedure: the snapshot already contains
+the bank schema, migration 013 cannot be applied to it blindly, and other
+standalone migrations may conflict with newer production objects.
+
+1. Select the destination database and object store, owners, secret handling,
+   monitoring, backup retention and recovery targets. The single-node Garage
+   example has no redundancy and is for rehearsal, not production.
+2. Freeze writes and jobs. Capture a consistent database export to a protected
+   file, finish source reads and disconnect before any destination writes.
+   Record table digests, constraints, identities and source icon inventory.
+3. Restore into an empty destination, validate the actual schema before
+   adopting any Prisma baseline, apply subsequent migrations, verify
+   permissions, identities, counts and representative domain reads.
+4. Copy source icons to the destination with a reviewed production-capable
+   procedure. The original local-only importer rejects non-local destinations;
+   use the separate reviewed-destination path only after its provider and
+   recovery procedures have been validated.
+   Verify object bytes, content types, private access and database references.
+   If a local migration reports an uncertain database update, it retains the
+   uploaded object: inspect its logged key and the group reference before
+   retrying or removing it.
+5. Prepare a v2-built image, Discord OAuth configuration, separate database,
+   storage and scheduler credentials, and controlled notification destinations.
+   Verify recovery and perform signed end-to-end testing before switching.
+6. Require explicit cutover approval and a documented go/no-go decision. Keep
+   outbound jobs disabled until destinations and inherited queues are reviewed.
+   Enable only the approved jobs and monitor errors, queues and storage.
+7. Rollback is not a simple flag flip after standalone writes: the old database
+   will be stale. Stop writes and delivery, assess divergent changes and
+   reconcile or accept an explicitly approved recovery point before returning
+   traffic to the legacy deployment. Preserve backups and evidence; never
+   silently discard standalone writes.
+
+Backups contain private application data, webhook destinations and potentially
+session material. Protect and retain them securely; validate a clean restore
+and coordinate database and object-store snapshots under a write freeze. The
+local object export copied bytes and content type only, not bucket-level
+settings or credentials. A production backup design must cover all required
+metadata, encryption, off-site copies, restoration and retention.
+
+### Local PostgreSQL 16 to 17 upgrade
+
+The local `docker-compose.stack.yml` now uses PostgreSQL 17. PostgreSQL cannot
+read a version 16 data directory with a version 17 server. Do not delete the
+old volume, run `down --volumes`, or start the 17 database against that volume.
+The standalone baseline itself requires PostgreSQL 17.
+
+For the default **local development** stack, use a dump and restore into a new
+volume. This procedure restores application data as the local `postgres` user
+without source owners or grants; it is not a production migration or a
+procedure for a database with custom roles or ACLs.
+
+1. Stop the local app and any other writers. With the old PostgreSQL 16
+   container still running, make a custom-format dump to a protected location:
+
+   ```powershell
+   $dumpPath = 'C:\protected\gp16-upgrade.dump' # Choose a private path outside the repository.
+   docker exec group-planner-db pg_dump -U postgres -Fc -f /tmp/gp16-upgrade.dump group_planner
+   docker cp group-planner-db:/tmp/gp16-upgrade.dump $dumpPath
+   ```
+
+   Stop if either command fails. Verify the copied dump before removing the
+   temporary file from the old container. Keep the dump private, preserve the
+   old volume and take an independent backup before continuing.
+2. Stop the old database container without deleting its volume. Create an
+   override file, `docker-compose.stack.pg17.local.yml`, with the following
+   contents. Confirm the named destination volume does not already exist:
+
+   ```yaml
+   volumes:
+     group_planner_db_data:
+       name: guild-planner-stack_group_planner_db_data_pg17
+   ```
+
+3. Using both the stack file and override, start **only** the database service.
+   Wait until it is healthy, copy the dump into the new container, and restore:
+
+   ```powershell
+   docker compose -f docker-compose.stack.yml -f docker-compose.stack.pg17.local.yml up -d --wait db
+   docker cp $dumpPath group-planner-db:/tmp/gp16-upgrade.dump
+   docker exec group-planner-db pg_restore -U postgres -d group_planner --exit-on-error --no-owner --no-acl /tmp/gp16-upgrade.dump
+   ```
+
+   Stop immediately if any command fails; do not start the app. Remove the
+   temporary container files only after verifying the copy and restore.
+4. Verify the restored data and migration history before starting the app or
+   applying migrations. Do not apply a baseline blindly to an existing schema.
+   Keep the dump and old volume until the restored instance is verified; always
+   include the override in subsequent Compose commands. Decide separately how
+   long to retain and securely dispose of the dump.
+
+### Current-data migration rehearsal
+
+1. Obtain an authorised, protected current database export and matching icon
+   inventory. Finish source reads and disconnect before destination writes.
+   A preliminary rehearsal need not freeze production, but only a coordinated
+   post-freeze export can serve as the final cutover input.
+2. Restore to a separate access-restricted development database on the host;
+   never overwrite an existing development database without agreement. Disable
+   outbound notifications, jobs and external integrations. Treat the copy,
+   access and any exported files as production-sensitive.
+3. Compare the actual schema, constraints, migration history, identities and
+   permissions. Determine baseline adoption from that snapshot, not the
+   historical December mapping. Rehearse the subsequent migrations and check
+   representative application reads and writes.
+4. Import icons into a separate private bucket using the exclusive-writer
+   procedure above; verify inventories, bytes, references and anonymous denial.
+   Review failures and repeat the rehearsal before planning the cutover.
+
+### Production-hosting preparation
+
+1. Review host capacity and the impact of running development and production
+   on the same host. Define separate production Compose resources, database,
+   storage, credentials, networks and restricted deployment permissions.
+2. Configure firewall, DNS, HTTPS and certificate renewal and production
+   Discord OAuth. The current live site uses a different domain; verify its
+   routing remains unchanged until an approved switch.
+3. Implement and test scheduled encrypted PostgreSQL, role and Garage backups
+   to a separate R2 bucket, including daily operation, 30-day retention and
+   isolated recovery. Agree independent recovery of the encryption password
+   and access credentials before relying on them.
+4. Agree capacity and backup-age thresholds. Test readiness, certificate
+   expiry, capacity, backup freshness and actual Discord alert delivery.
+5. Document and rehearse cutover and rollback. Freeze source writes, capture a
+   fresh coordinated export and inventory, migrate and verify, then require
+   explicit approval before switching traffic. After standalone writes, rollback
+   requires reconciliation or an explicitly approved recovery point.
 
 ## Next Actions
 
-1. Execute PR-06 Sequence step 1 by publishing API-first contract list per priority bucket.
-2. Implement PR-06 step 2 (auth/session client decoupling) as the first commit slice.
-3. Run parity tests and staged rollout checks after each bucket migration.
+Production-readiness inventory on 2026-12-05 found a GitHub `Production`
+environment but no repository or environment secret names and no backup or
+deployment workflow. The only available database evidence is the historical
+2026-12-01 snapshot; no newer database snapshot or matching icon inventory was
+staged. No GitHub settings, secrets, workflows, production bucket or alert
+destination were created or changed. For planning only, propose alerting when
+the last verified backup is older than 36 hours or local backup/Garage free
+space is below 10 GiB. These thresholds are not operator-approved or configured.
+
+1. **Garage destination isolation:** Before any destination import, establish
+   and verify the exclusive bucket writer window described above. If this
+   cannot be done, the Garage import mode is not safe to use. Do not configure
+   production without approval.
+2. **Backup and recovery:** Configure nothing yet. Name and provision the
+   separate production R2 bucket only after approval; define GitHub Secret
+   scope and independent Restic-password recovery, then test backup, 30-day
+   pruning and restore against that destination. A GitHub `Production`
+   environment with scoped secrets and separate password-manager recovery is
+   the proposed credential plan, not a configured setup. Daily cadence and
+   30-day retention are selected; RTO remains deferred.
+3. **Monitoring:** Choose capacity and freshness thresholds, then test the
+   Discord webhook delivery path and missed-run alerts with a disposable
+   endpoint before configuring any production schedule or alert. The proposed
+   thresholds above still need approval. Do not send a real Discord test until
+   the webhook secret is configured and an operator approves the test.
+4. **Migration readiness:** Disposable baseline adoption, migration deployment,
+   synthetic icon import, application reads and isolated restore are rehearsed.
+   The historical 2026-12-01 snapshot's schema mapping and migration deployment
+   are now validated locally, and its application data digests match. Before
+   cutover, obtain a current reviewed snapshot after the planned write freeze,
+   compare its schema and permissions, and investigate any drift. Then select
+   and validate the approved destination and obtain explicit cutover and
+   rollback approval.
+
+> Continue through these tasks using disposable fixtures only. Do not configure
+> real off-site storage, deploy, or change production. Stop and report decisions
+> that require my destination, recovery targets or approval. Daily backups and
+> 30-day retention are selected. Remaining operator inputs: provide a current
+> post-freeze source snapshot locally, name the separate production R2 bucket,
+> approve or replace the proposed alert thresholds and credential/recovery plan,
+> and approve a real Discord delivery test. RTO stays deferred.

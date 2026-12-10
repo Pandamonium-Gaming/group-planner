@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { auth } from '@/auth';
+import { getDataBackend } from '@/server/data/backend';
+import { standaloneShipRequest } from '@/server/groups/ship-route';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -42,6 +44,7 @@ async function resolveRequestUserId(request: NextRequest): Promise<string | null
 }
 
 export async function POST(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneShipRequest(request, 'add');
   const userId = await resolveRequestUserId(request);
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -120,6 +123,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneShipRequest(request, 'delete');
   const userId = await resolveRequestUserId(request);
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

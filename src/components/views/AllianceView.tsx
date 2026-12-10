@@ -39,7 +39,7 @@ export function AllianceView({
     // Invite selected clans if any
     if (onInviteGuild && invitedClans.length > 0) {
       for (const clanId of invitedClans) {
-        await onInviteGuild(allianceId, groupId);
+        await onInviteGuild(allianceId, clanId);
       }
     }
   };
@@ -200,5 +200,3 @@ export function AllianceView({
     </>
   );
 }
-
-

@@ -24,6 +24,7 @@ import { Users } from 'lucide-react';
 import { getAllGames } from '@/lib/games';
 import { getGroupGamesWithStatus } from '@/lib/group-games';
 import { Tab } from '@/components/common/tabs';
+import { getClientAuthStack } from '@/lib/authStack';
 
 // Determine active tab from pathname
 function getActiveTabFromPath(pathname: string): Tab {
@@ -221,7 +222,7 @@ export default function GameLayout({
     canManageMembers,
     hasPermission,
     userId: user?.id || null,
-    userTimezone: profile?.timezone || 'UTC',
+    userTimezone: profile?.timezone || null,
   };
 
   return (
@@ -256,7 +257,8 @@ export default function GameLayout({
           {/* Static Bottom Nav + Footer */}
           <div className="shrink-0">
             <ClanTabNav
-              canManage={hasPermission('settings_edit')}
+              canManage={hasPermission('settings_edit') || (getClientAuthStack() === 'v2'
+                && (hasPermission('settings_edit_roles') || hasPermission('recruitment_manage')))}
               initialTab={activeTab}
               gameSlug={gameSlug}
               groupSlug={groupSlug}

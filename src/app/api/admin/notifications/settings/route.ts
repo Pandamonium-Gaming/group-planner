@@ -3,6 +3,52 @@ import { siteAdminContext } from '@/server/site-admin';
 import { isAdminCategorySettings, isAdminRoleMentions } from '@/lib/adminNotifications';
 import { isDiscordWebhookUrl } from '@/lib/discordConfig';
 import { AdminError, adminDatabaseError, adminFailure } from '@/server/admin-errors';
+import { getDataBackend } from '@/server/data/backend';
+import {
+  readStandaloneSiteAdminNotifications,
+  saveStandaloneSiteAdminPreferences,
+  saveStandaloneSiteAdminWebhook,
+} from '@/server/admin-discord-settings';
+import { standaloneSiteAdminContext } from '@/server/site-admin';
+
+async function standaloneSiteGet(request: NextRequest) {
+  try {
+    const { userId, allowed } = await standaloneSiteAdminContext();
+    if (!allowed || !userId) return NextResponse.json({ error: userId ? 'Forbidden' : 'Unauthorized' }, { status: userId ? 403 : 401 });
+    const page = Number(request.nextUrl.searchParams.get('page') || '0');
+    if (!Number.isSafeInteger(page) || page < 0 || page > 10000) return NextResponse.json({ error: 'Invalid page' }, { status: 400 });
+    const fallbackRoles = siteRoleMentions(null);
+    return NextResponse.json(await readStandaloneSiteAdminNotifications(page, fallbackRoles));
+  } catch (error) {
+    return adminFailure(error, 'unknown');
+  }
+}
+
+async function standaloneSitePost(request: NextRequest) {
+  try {
+    const { userId, allowed } = await standaloneSiteAdminContext();
+    if (!allowed || !userId) return NextResponse.json({ error: userId ? 'Forbidden' : 'Unauthorized' }, { status: userId ? 403 : 401 });
+    let payload: unknown;
+    try { payload = await request.json(); } catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }); }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+    const body = payload as Record<string, unknown>;
+    if ('webhook_url' in body) {
+      if (typeof body.webhook_url !== 'string' || body.webhook_url.length > 2048
+        || (body.webhook_url.trim() && !isDiscordWebhookUrl(body.webhook_url.trim()))
+        || 'categories' in body || 'role_mentions' in body) {
+        return NextResponse.json({ error: 'Invalid webhook request' }, { status: 400 });
+      }
+      return NextResponse.json(await saveStandaloneSiteAdminWebhook(userId, body.webhook_url.trim() || null));
+    }
+    if (!('categories' in body) || !('role_mentions' in body)
+      || !isAdminCategorySettings(body.categories) || !isAdminRoleMentions(body.role_mentions)) {
+      return NextResponse.json({ error: 'Invalid notification preferences' }, { status: 400 });
+    }
+    return NextResponse.json(await saveStandaloneSiteAdminPreferences(userId, body.categories, body.role_mentions));
+  } catch (error) {
+    return adminFailure(error, 'unknown');
+  }
+}
 
 function siteRoleMentions(stored: unknown) {
   let roles = stored;
@@ -20,6 +66,7 @@ function siteRoleMentions(stored: unknown) {
 }
 
 export async function GET(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneSiteGet(request);
   try {
     const { client, userId, allowed } = await siteAdminContext(request);
     if (!allowed) return NextResponse.json({ error: userId ? 'Forbidden' : 'Unauthorized' }, { status: userId ? 403 : 401 });
@@ -43,6 +90,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneSitePost(request);
   try {
     const { client, userId, allowed } = await siteAdminContext(request);
     if (!allowed) return NextResponse.json({ error: userId ? 'Forbidden' : 'Unauthorized' }, { status: userId ? 403 : 401 });

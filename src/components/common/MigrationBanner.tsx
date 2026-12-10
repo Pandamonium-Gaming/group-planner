@@ -1,15 +1,24 @@
 "use client";
 import { useEffect, useState } from 'react';
 
-export function MigrationBanner({ isAdmin }: { isAdmin: boolean }) {
-  const [unapplied, setUnapplied] = useState<string[] | null>(null);
+export function MigrationBanner({ isAdmin, initialUnapplied }: { isAdmin: boolean; initialUnapplied?: string[] }) {
+  const [fetchedUnapplied, setFetchedUnapplied] = useState<string[] | null>(null);
 
   useEffect(() => {
-    if (!isAdmin) return;
-    fetch('/api/migration-status')
-      .then(res => res.json())
-      .then(data => setUnapplied(data.unapplied || []));
-  }, [isAdmin]);
+    if (!isAdmin || initialUnapplied !== undefined) return;
+    fetch('/api/migration-status', { cache: 'no-store' })
+      .then(res => {
+        if (!res.ok) throw new Error(`Failed to load migration status (${res.status})`);
+        return res.json();
+      })
+      .then(data => {
+        if (!Array.isArray(data.unapplied)) throw new Error('Invalid migration status response');
+        setFetchedUnapplied(data.unapplied);
+      })
+      .catch(error => console.error('Error loading migration status:', error));
+  }, [isAdmin, initialUnapplied]);
+
+  const unapplied = initialUnapplied ?? fetchedUnapplied;
 
   if (!isAdmin || !unapplied || unapplied.length === 0) return null;
 
@@ -26,4 +35,3 @@ export function MigrationBanner({ isAdmin }: { isAdmin: boolean }) {
     </div>
   );
 }
-

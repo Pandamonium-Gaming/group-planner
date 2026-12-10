@@ -131,6 +131,13 @@ it('does not present a bank creation button when loading failed', () => {
   expect(screen.getAllByRole('button', { name: 'bank.title' })).toHaveLength(1);
 });
 
+it('keeps an existing bank visible when an operation reports an error', () => {
+  mockUseGuildBank.mockReturnValue({ ...bankState(), error: 'Transaction failed' });
+  render(<EconomyPage />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Transaction failed');
+  expect(screen.getByText('WoW Bank')).toBeInTheDocument();
+});
+
 async function openMoneyForm(type: 'deposit' | 'withdraw') {
   fireEvent.click(screen.getByRole('button', { name: `bank.${type}` }));
   const dialog = screen.getByRole('dialog');

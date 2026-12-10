@@ -51,7 +51,7 @@ export function GuestSignupForm({ eventId, gameSlug, alliedClanId, onSuccess }: 
       if ('error' in result) {
         error(result.error || 'Unknown error occurred');
       } else {
-        success(`${formData.guestName} has been added to the event!`);
+        success(result.data?.status === 'waitlisted' ? t('eventWaitlist.joined') : `${formData.guestName} has been added to the event!`);
         setFormData({ guestName: '', classId: '', role: 'ranged_dps' });
         setIsOpen(false);
         onSuccess();

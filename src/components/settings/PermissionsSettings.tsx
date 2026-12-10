@@ -30,6 +30,7 @@ export function PermissionsSettings({ groupId, userRole, onSave }: PermissionsSe
   const [isSaving, setIsSaving] = useState(false);
   const [isLoading, setIsLoading] = useState(() => userRole === 'admin' && (authStack === 'v2' || !!session));
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   
   // Track custom permissions for each role
   const [customPermissions, setCustomPermissions] = useState<Record<GroupRole, Set<string>>>(() => {
@@ -49,7 +50,10 @@ export function PermissionsSettings({ groupId, userRole, onSave }: PermissionsSe
       return;
     }
 
+    let cancelled = false;
     const loadPermissions = async () => {
+      setIsLoading(true);
+      setLoadFailed(false);
       try {
         const headers: HeadersInit | undefined = authStack === 'v2'
           ? undefined
@@ -71,40 +75,32 @@ export function PermissionsSettings({ groupId, userRole, onSave }: PermissionsSe
         );
 
         if (!response.ok) {
-          // If not found or error, just use defaults
-          setIsLoading(false);
-          return;
+          throw new Error(`Failed to load permissions (${response.status})`);
         }
 
-        const { permissions } = await response.json();
-
-        // If no custom permissions exist, use defaults
-        if (!permissions || permissions.length === 0) {
-          setIsLoading(false);
-          return;
-        }
+        const { permissions } = await response.json() as { permissions?: unknown };
+        if (!Array.isArray(permissions)) throw new Error('Invalid permission response');
+        if (cancelled) return;
 
         // Build Sets from boolean fields
         const loaded: Record<GroupRole, Set<string>> = {
-          admin: new Set(),
-          officer: new Set(),
-          member: new Set(),
-          trial: new Set(),
+          admin: new Set(DEFAULT_ROLE_PERMISSIONS.admin),
+          officer: new Set(DEFAULT_ROLE_PERMISSIONS.officer),
+          member: new Set(DEFAULT_ROLE_PERMISSIONS.member),
+          trial: new Set(DEFAULT_ROLE_PERMISSIONS.trial),
           pending: new Set(),
         };
 
-        permissions.forEach((perm: any) => {
+        permissions.forEach((perm: Record<string, unknown>) => {
+          if (!perm || typeof perm !== 'object') throw new Error('Invalid permission override');
           const role = perm.role as GroupRole;
-          const perms = new Set<string>();
+          if (!['officer', 'member', 'trial'].includes(role)) return;
+          const perms = new Set(loaded[role]);
 
           // Check each permission field
-          Object.keys(perm).forEach(key => {
-            if (key !== 'id' && key !== 'clan_id' && key !== 'role' && 
-                key !== 'created_at' && key !== 'updated_at') {
-              if (perm[key] === true) {
-                perms.add(key);
-              }
-            }
+          Object.keys(PERMISSIONS).forEach(key => {
+            if (perm[key] === true) perms.add(key);
+            else if (perm[key] === false) perms.delete(key);
           });
 
           loaded[role] = perms;
@@ -112,10 +108,12 @@ export function PermissionsSettings({ groupId, userRole, onSave }: PermissionsSe
 
         setCustomPermissions(loaded);
       } catch (error) {
+        if (cancelled) return;
         console.error('Error loading permissions:', error);
-        // Silently fail and use defaults
+        setLoadFailed(true);
+        setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Failed to load permissions' });
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
@@ -123,7 +121,7 @@ export function PermissionsSettings({ groupId, userRole, onSave }: PermissionsSe
       void loadPermissions();
     }, 0);
 
-    return () => clearTimeout(timerId);
+    return () => { cancelled = true; clearTimeout(timerId); };
   }, [session, groupId, userRole, authStack]);
 
   const hierarchy = getRoleHierarchy();
@@ -153,7 +151,7 @@ export function PermissionsSettings({ groupId, userRole, onSave }: PermissionsSe
   };
 
   const handleSave = async () => {
-    if (!canEditRole) return;
+    if (!canEditRole || loadFailed || isLoading) return;
     
     setIsSaving(true);
     setMessage(null);
@@ -381,7 +379,7 @@ export function PermissionsSettings({ groupId, userRole, onSave }: PermissionsSe
         <div className="flex gap-2 pt-4 border-t border-slate-700">
           <button
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || isLoading || loadFailed}
             className="flex-1 px-4 py-2 bg-indigo-500 hover:bg-indigo-600 disabled:bg-indigo-500/50 text-white font-medium rounded-lg transition-colors cursor-pointer"
           >
             {isSaving ? 'Saving...' : 'Save Permissions'}

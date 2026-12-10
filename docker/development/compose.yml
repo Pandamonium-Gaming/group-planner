@@ -1,0 +1,75 @@
+services:
+  db:
+    image: postgres:17@sha256:0027bef26712baaee437a4ea48fdf3d2d2e2bc5f0d81615374408ca320f3c7e3
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: development
+      POSTGRES_PASSWORD: ${DEV_POSTGRES_PASSWORD:?Set a development database password}
+      POSTGRES_DB: group_planner_development
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U development -d group_planner_development"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    networks:
+      - private
+
+  garage:
+    image: dxflrs/garage:v2.3.0@sha256:866bd13ed2038ba7e7190e840482bc27234c4afaf77be8cfa439ae088c1e4690
+    command: ["/garage", "server"]
+    restart: unless-stopped
+    environment:
+      GARAGE_RPC_SECRET: ${DEV_GARAGE_RPC_SECRET:?Set a development Garage secret}
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage_meta:/var/lib/garage/meta
+      - garage_data:/var/lib/garage/data
+    networks:
+      - private
+
+  app:
+    image: ${DEV_APP_IMAGE:?Set the development application image}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      APP_DATA_BACKEND: postgres
+      APP_DATABASE_URL: postgresql://development:${DEV_POSTGRES_PASSWORD:?Set a development database password}@db:5432/group_planner_development
+      AUTH_DATABASE_URL: postgresql://development:${DEV_POSTGRES_PASSWORD:?Set a development database password}@db:5432/group_planner_development
+      DATABASE_URL: postgresql://development:${DEV_POSTGRES_PASSWORD:?Set a development database password}@db:5432/group_planner_development
+      AUTH_STACK: v2
+      NEXT_PUBLIC_AUTH_STACK: v2
+      AUTH_SESSION_STRATEGY: database
+      AUTH_SECRET: ${DEV_AUTH_SECRET:?Set a development authentication secret}
+      AUTH_DISCORD_ID: ${DEV_DISCORD_ID:?Set a development Discord client ID}
+      AUTH_DISCORD_SECRET: ${DEV_DISCORD_SECRET:?Set a development Discord client secret}
+      NEXTAUTH_URL: https://dev.groupplanner.app
+      S3_ENDPOINT: http://garage:3900
+      S3_REGION: garage
+      S3_BUCKET: group-icons
+      S3_ACCESS_KEY: ${DEV_S3_ACCESS_KEY:?Set the development Garage access key}
+      S3_SECRET_KEY: ${DEV_S3_SECRET_KEY:?Set the development Garage secret key}
+      STANDALONE_ADMIN_NOTIFICATIONS_ENABLED: "false"
+      STANDALONE_DISCORD_WEBHOOKS_ENABLED: "false"
+      STANDALONE_ACHIEVEMENT_SYNC_ENABLED: "false"
+      STANDALONE_SHIP_MAINTENANCE_ENABLED: "false"
+    ports:
+      - "127.0.0.1:31958:3000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - private
+      - outbound
+
+networks:
+  private:
+    internal: true
+  outbound:
+
+volumes:
+  db_data:
+  garage_meta:
+  garage_data:

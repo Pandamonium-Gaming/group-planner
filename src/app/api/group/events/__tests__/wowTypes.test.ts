@@ -1,11 +1,19 @@
-import type { NextRequest } from 'next/server';
+/** @jest-environment node */
+import { NextRequest } from 'next/server';
 import { GET, POST } from '../route';
 
-jest.mock('next/server', () => ({ NextResponse: {
+jest.mock('next/server', () => ({ ...jest.requireActual('next/server'), NextResponse: {
   json: (body: unknown, init?: { status?: number }) => ({ status: init?.status || 200, json: async () => body }),
 } }));
 jest.mock('@/auth', () => ({ auth: jest.fn().mockResolvedValue({ user: { id: 'admin' } }) }));
+jest.mock('@/lib/authStack', () => ({ getServerAuthStack: () => 'v2' }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
+jest.mock('@/server/groups/event-route', () => ({ standaloneEventRequest: jest.fn() }));
+jest.mock('@/server/permissions/group-permissions-service', () => ({
+  getGroupPermissionsSnapshot: jest.fn().mockResolvedValue({
+    groupId: 'group', userId: 'admin', role: 'admin', permissions: ['events_read'],
+  }),
+}));
 
 const { createClient } = jest.requireMock('@supabase/supabase-js') as { createClient: jest.Mock };
 const insert = jest.fn();
@@ -15,7 +23,9 @@ const previous = { id: 'event', group_id: 'group', created_by: 'admin', game_slu
 let singleError: { message: string } | null = null;
 
 function request(payload: unknown) {
-  return { json: async () => payload } as NextRequest;
+  return new NextRequest('https://planner.test/api/group/events', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
 }
 
 beforeEach(() => {
@@ -27,7 +37,7 @@ beforeEach(() => {
     from: (table: string) => {
       const query = {
         select: (columns: string) => { select(table, columns); return query; }, eq: () => query, neq: () => query,
-        gte: () => query, order: () => query, limit: () => query,
+        gte: () => query, in: () => query, order: () => query, limit: () => query,
         maybeSingle: async () => ({ data: table === 'group_members' ? { role: 'admin' } : previous, error: null }),
         single: async () => (singleError ? { data: null, error: singleError } : { data: previous, error: null }),
         insert: (data: unknown) => { insert(data); return query; },
@@ -40,7 +50,7 @@ beforeEach(() => {
 });
 
 it('loads selected character class/spec fields on the authenticated event screen', async () => {
-  const request = { url: 'https://planner.test/api/group/events?group_id=group&game_slug=wowforever' } as NextRequest;
+  const request = new NextRequest('https://planner.test/api/group/events?group_id=group&game_slug=wowforever');
   expect((await GET(request)).status).toBe(200);
   expect(select).toHaveBeenCalledWith('events', expect.stringContaining(
     'character:members(id, name, primary_archetype, secondary_archetype, ror_class, wow_class, wow_main_spec)'

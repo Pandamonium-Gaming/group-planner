@@ -13,6 +13,7 @@ export function AchievementsTab({ groupId, isOfficer }: AchievementsTabProps) {
     unlockedCount,
     totalPoints,
     loading: achievementsLoading,
+    error,
     refresh: refreshAchievements,
   } = useAchievements(groupId);
 
@@ -22,6 +23,7 @@ export function AchievementsTab({ groupId, isOfficer }: AchievementsTabProps) {
 
   return (
     <div className="space-y-4">
+      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       {isOfficer && (
         <AchievementAdminPanel
           achievements={achievements}
@@ -37,4 +39,3 @@ export function AchievementsTab({ groupId, isOfficer }: AchievementsTabProps) {
     </div>
   );
 }
-

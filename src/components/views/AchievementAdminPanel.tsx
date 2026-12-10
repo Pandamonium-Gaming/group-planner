@@ -1,10 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { ClanAchievementWithDefinition } from '@/lib/types';
-import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiFetch';
 
 interface AchievementAdminPanelProps {
   achievements: ClanAchievementWithDefinition[];
@@ -23,16 +23,11 @@ export function AchievementAdminPanel({
   const handleSync = async () => {
     setSyncing(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error('Not authenticated');
-
-      const response = await fetch('/api/group/achievements/sync', {
+      const response = await apiFetch('/api/group/achievements/sync', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({ clanId: groupId }),
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'sync', group_id: groupId, clanId: groupId }),
       });
 
       if (!response.ok) {
@@ -40,7 +35,6 @@ export function AchievementAdminPanel({
         throw new Error(error.error || 'Failed to sync achievements');
       }
 
-      const result = await response.json();
       await onRefresh();
     } catch (err) {
       console.error('Error syncing achievements:', err);
@@ -106,4 +100,3 @@ export function AchievementAdminPanel({
     </div>
   );
 }
-

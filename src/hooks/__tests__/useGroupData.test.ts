@@ -40,14 +40,26 @@ jest.mock('@/lib/supabase', () => ({
     },
   },
 }));
+jest.mock('@/lib/apiFetch', () => ({ apiFetch: (...args: Parameters<typeof fetch>) => global.fetch(...args) }));
 
 import { supabase } from '@/lib/supabase';
 
 const mockSupabase = jest.mocked(supabase);
+const originalFetch = global.fetch;
 
 describe('useGroupData Hook - Phase 2 Sprint 3', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    global.fetch = jest.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/groups/by-slug')) return { ok: true, json: async () => ({ group: null }) };
+      if (url.includes('/api/group/members') && init?.method !== 'POST') return { ok: true, json: async () => ({ members: [] }) };
+      if (url.includes('/api/auth/session')) return { ok: true, json: async () => ({ authenticated: true, user: { id: 'user-1' } }) };
+      return { ok: true, json: async () => ({ success: true, character: { id: 'character-one' } }) };
+    });
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
   });
 
   describe('Hook Initialization & Loading State', () => {
@@ -112,45 +124,13 @@ describe('useGroupData Hook - Phase 2 Sprint 3', () => {
   describe('Data Fetching', () => {
     it('fetches group and characters data on mount', async () => {
       const mockGroup = { id: 'group-1', slug: 'test-group', name: 'Test Group' };
-      
-      const mockFrom = jest.fn();
-      mockFrom
-        .mockReturnValueOnce({
-          select: jest
-            .fn()
-            .mockReturnValue({
-              eq: jest
-                .fn()
-                .mockReturnValue({
-                  maybeSingle: jest
-                    .fn()
-                    .mockResolvedValue({ data: mockGroup, error: null }),
-                }),
-            }),
-        })
-        .mockReturnValueOnce({
-          select: jest
-            .fn()
-            .mockReturnValue({
-              eq: jest
-                .fn()
-                .mockReturnValue({
-                  eq: jest
-                    .fn()
-                    .mockReturnValue({
-                      order: jest
-                        .fn()
-                        .mockReturnValue({
-                          order: jest
-                            .fn()
-                            .mockResolvedValue({ data: [], error: null }),
-                        }),
-                    }),
-                }),
-            }),
-        });
-
-      mockSupabase.from.mockImplementation(mockFrom);
+      const fetchMock = jest.fn().mockImplementation(async (url: string) => ({
+        ok: true,
+        json: async () => url.includes('/api/groups/by-slug')
+          ? { group: mockGroup }
+          : { members: [] },
+      }));
+      global.fetch = fetchMock;
 
       const { result } = renderHook(() => useGroupData('test-group', 'aoc'));
 
@@ -160,24 +140,17 @@ describe('useGroupData Hook - Phase 2 Sprint 3', () => {
 
       expect(result.current.group).toEqual(mockGroup);
       expect(result.current.characters).toEqual([]);
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        '/api/groups/by-slug?slug=test-group',
+        '/api/group/members?group_id=group-1&game_slug=aoc',
+      ]);
     });
 
     it('handles group fetch error', async () => {
       const errorMsg = 'Database connection failed';
-      
-      const mockFrom = {
-        select: jest
-          .fn()
-          .mockReturnThis(),
-        eq: jest
-          .fn()
-          .mockReturnThis(),
-        maybeSingle: jest
-          .fn()
-          .mockResolvedValue({ data: null, error: new Error(errorMsg) }),
-      };
-
-      mockSupabase.from.mockReturnValue(mockFrom as any);
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false, status: 500, json: async () => ({ error: errorMsg }),
+      });
 
       const { result } = renderHook(() => useGroupData('test-group', 'aoc'));
 

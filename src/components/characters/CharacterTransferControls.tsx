@@ -2,8 +2,7 @@
 
 import React, { useState } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { getClientAuthStack } from '@/lib/authStack';
-import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiFetch';
 import { TRANSFER_MAX_BYTES, type TransferPreview } from '@/lib/characterTransfer';
 
 export function CharacterTransferControls({ groupId, gameSlug, archived, onImported }: {
@@ -19,18 +18,24 @@ export function CharacterTransferControls({ groupId, gameSlug, archived, onImpor
   const endpoint = `/api/group/character-transfer?group_id=${encodeURIComponent(groupId)}&game_slug=${encodeURIComponent(gameSlug)}`;
 
   async function request(method: 'GET' | 'POST', payload?: unknown) {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (getClientAuthStack() !== 'v2') {
-      const { data, error: authError } = await supabase.auth.getSession();
-      if (authError) throw authError;
-      if (!data.session) throw new Error(t('common.signIn'));
-      headers.Authorization = `Bearer ${data.session.access_token}`;
-    }
-    const response = await fetch(endpoint, { method, headers, credentials: 'include', cache: 'no-store',
-      body: method === 'POST' ? JSON.stringify(payload) : undefined });
+    const response = await apiFetch(endpoint, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      cache: 'no-store',
+      body: method === 'POST' ? JSON.stringify(payload) : undefined,
+    });
     if (!response.ok) {
-      const result = await response.json();
-      throw new Error(result.error || `Transfer failed (${response.status})`);
+      let message: string | undefined;
+      try {
+        const result: unknown = await response.json();
+        if (result && typeof result === 'object' && 'error' in result && typeof result.error === 'string') {
+          message = result.error;
+        }
+      } catch {
+        message = undefined;
+      }
+      throw new Error(message || `Transfer failed (${response.status})`);
     }
     return response;
   }

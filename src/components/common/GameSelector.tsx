@@ -18,7 +18,7 @@ export function GameSelector() {
     try {
       // Track that user is playing this game
       if (user) {
-        await addUserGame(user.id, gameId);
+        await addUserGame(gameId);
       }
       // Update context
       setSelectedGame(gameId);
@@ -83,4 +83,3 @@ export function GameSelector() {
     </div>
   );
 }
-

@@ -17,9 +17,7 @@ import { ROR_FACTIONS, ROR_CLASSES, ROR_ROLE_CONFIG, getClassesByFaction, RORRol
 import { useLanguage } from '@/contexts/LanguageContext';
 import { getGameConfig } from '@/config';
 import { SUBSCRIBER_TIERS, SUBSCRIBER_COLORS, getCurrentMonthKey } from '@/games/starcitizen/config/subscriber-ships';
-import { syncSubscriberShips } from '@/lib/subscriberShips';
-import { supabase } from '@/lib/supabase';
-import { getClientAuthStack } from '@/lib/authStack';
+import { apiFetch } from '@/lib/apiFetch';
 import { CenturionSVG, ImperatorSVG } from '@/components/game-specific/SubscriberIcons';
 import { Clan } from '@/lib/types';
 import { getConfiguredGameRanks, isGameRankEnabled } from '@/lib/gameRankSettings';
@@ -127,7 +125,6 @@ export function CharacterForm({
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSuccess, setSyncSuccess] = useState(false);
   const { t } = useLanguage();
-  const canUseV2Api = getClientAuthStack() === 'v2' && typeof fetch === 'function';
 
   const isAoC = gameSlug === 'aoc';
   const isStarCitizen = gameSlug === 'starcitizen';
@@ -208,43 +205,32 @@ export function CharacterForm({
     setError(null);
     
     try {
-      let result: { success: boolean; error?: string } = { success: false };
+      let result: { success: boolean; error?: string; subscriber_ships_month?: string | null } = { success: false };
 
-      if (canUseV2Api && group?.id) {
-        const response = await fetch('/api/group/members', {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            action: 'sync_subscriber_tier',
-            group_id: group.id,
-            character_id: characterId,
-            old_tier: initialData?.subscriber_tier ?? null,
-            new_tier: formData.subscriber_tier,
-            force: true,
-          }),
-        });
+      if (!group?.id) throw new Error('Group not found');
+      const response = await apiFetch('/api/group/members', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'sync_subscriber_tier',
+          group_id: group.id,
+          character_id: characterId,
+          old_tier: initialData?.subscriber_tier ?? null,
+          new_tier: formData.subscriber_tier,
+          force: true,
+        }),
+      });
 
-        if (response.ok) {
-          result = { success: true };
-        } else {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          result = { success: false, error: payload.details || payload.error || `Failed to sync ships (${response.status})` };
-        }
-      }
-
-      if (!result.success) {
-        result = await syncSubscriberShips(
-          supabase,
-          characterId,
-          formData.subscriber_tier,
-        );
+      if (response.ok) {
+        result = await response.json();
+      } else {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        result = { success: false, error: payload.details || payload.error || `Failed to sync ships (${response.status})` };
       }
       
       if (result.success) {
-        const currentMonth = getCurrentMonthKey();
+        const currentMonth = result.subscriber_ships_month === undefined ? getCurrentMonthKey() : result.subscriber_ships_month;
         setFormData({ ...formData, subscriber_ships_month: currentMonth });
         setSyncSuccess(true);
         setTimeout(() => setSyncSuccess(false), 3000);

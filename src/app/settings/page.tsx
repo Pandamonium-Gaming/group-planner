@@ -5,11 +5,10 @@ import Link from 'next/link';
 import { Globe, Save, Check, ArrowLeft, User, Languages } from 'lucide-react';
 import { useAuthContext } from '@/components/auth/AuthProvider';
 import { useLanguage, LANGUAGES } from '@/contexts/LanguageContext';
-import { supabase } from '@/lib/supabase';
 import { COMMON_TIMEZONES } from '@/lib/events';
 import { InlineFooter } from '@/components/layout/Footer';
-import { getClientAuthStack } from '@/lib/authStack';
 import { SiteAdminLink } from '@/components/settings/SiteAdminLink';
+import { apiFetch } from '@/lib/apiFetch';
 
 export default function SettingsPage() {
   const { user, profile, loading, refresh } = useAuthContext();
@@ -41,40 +40,31 @@ export default function SettingsPage() {
   // Save settings
   const handleSave = async () => {
     if (!user) return;
+    if (!profile?.timezone) {
+      setError(t('event.timezoneUnavailable'));
+      return;
+    }
     
     setSaving(true);
     setError(null);
     setSaved(false);
 
     try {
-      if (getClientAuthStack() === 'v2') {
-        const response = await fetch('/api/me/profile', {
-          method: 'PATCH',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            timezone,
-            display_name: displayName.trim() || null,
-          }),
-        });
+      const response = await apiFetch('/api/me/profile', {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          timezone,
+          display_name: displayName.trim() || null,
+        }),
+      });
 
-        if (!response.ok) {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          throw new Error(payload.details || payload.error || `Failed to save settings (${response.status})`);
-        }
-      } else {
-        const { error: updateError } = await supabase
-          .from('users')
-          .update({
-            timezone,
-            display_name: displayName.trim() || null,
-          })
-          .eq('id', user.id)
-          .select();
-
-        if (updateError) throw updateError;
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        throw new Error(payload.details || payload.error || `Failed to save settings (${response.status})`);
       }
       
       await refresh();
@@ -220,6 +210,7 @@ export default function SettingsPage() {
             <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
               <select
                 value={timezone}
+                disabled={!profile?.timezone}
                 onChange={(e) => setTimezone(e.target.value)}
                 className="flex-1 px-4 py-3 bg-slate-800/60 border border-slate-700/50 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50 cursor-pointer appearance-none"
                 style={{
@@ -237,6 +228,7 @@ export default function SettingsPage() {
               </select>
               <button
                 onClick={detectTimezone}
+                disabled={!profile?.timezone}
                 className="shrink-0 px-4 py-3 bg-slate-800/60 hover:bg-slate-700/60 border border-slate-700/50 text-white rounded-xl transition-all cursor-pointer text-sm font-medium"
                 title={t('settings.autoDetect')}
               >
@@ -253,9 +245,9 @@ export default function SettingsPage() {
         </section>
 
         {/* Error */}
-        {error && (
+        {(error || !profile?.timezone) && (
           <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-4 text-red-400 text-sm">
-            {error}
+            {error || t('event.timezoneUnavailable')}
           </div>
         )}
 
@@ -269,7 +261,7 @@ export default function SettingsPage() {
           </Link>
           <button
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || !profile?.timezone}
             className="flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 text-white font-medium rounded-xl transition-all disabled:opacity-50 cursor-pointer shadow-lg shadow-indigo-500/25"
           >
             {saving ? (

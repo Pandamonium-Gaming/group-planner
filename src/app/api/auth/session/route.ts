@@ -1,17 +1,20 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getSessionSnapshot } from '@/server/auth/session-service';
+import { getRequestUser } from '@/server/auth/request-user';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const session = await getSessionSnapshot();
+  const requestUser = session.userId ? null : await getRequestUser(request);
+  const userId = session.userId ?? requestUser?.id ?? null;
 
   return NextResponse.json({
     stack: session.stack,
-    authenticated: !!session.userId,
-    user: session.userId
+    authenticated: !!userId,
+    user: userId
       ? {
-          id: session.userId,
-          discordId: session.discordId,
-          displayName: session.displayName,
+          id: userId,
+          discordId: session.discordId ?? requestUser?.discordId ?? null,
+          displayName: session.displayName ?? requestUser?.displayName ?? null,
         }
       : null,
   }, {

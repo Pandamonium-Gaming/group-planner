@@ -1,7 +1,7 @@
 'use client';
 
-import React, { createContext, useContext, ReactNode } from 'react';
-import { User, Session } from '@supabase/supabase-js';
+import { createContext, useContext, ReactNode } from 'react';
+import type { User, Session } from '@supabase/supabase-js';
 import { useAuth } from '@/hooks/useAuth';
 import { UserProfile } from '@/lib/auth';
 import { useLanguage } from '@/contexts/LanguageContext';

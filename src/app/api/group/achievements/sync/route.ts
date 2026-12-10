@@ -1,11 +1,87 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
+import { getDataBackend } from '@/server/data/backend';
+import { MemberRequestError } from '@/server/groups/member-request';
+import { readStandaloneAchievements, syncStandaloneAchievements, updateStandaloneAchievementProgress } from '@/server/groups/achievement-service';
+import { getRequestUser } from '@/server/auth/request-user';
 
 // Supabase client with service role for accurate counts
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co',
-  process.env.SUPABASE_SERVICE_ROLE_KEY || 'placeholder-key'
-);
+function getSupabaseAdmin() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error('Server missing Supabase service credentials');
+  return createClient(url, key);
+}
+
+async function getSupabaseUserIds(user: NonNullable<Awaited<ReturnType<typeof getRequestUser>>>) {
+  const userIds = new Set([user.id]);
+  if (getDataBackend() === 'supabase' && user.discordId) {
+    const { data, error } = await getSupabaseAdmin()
+      .from('users')
+      .select('id')
+      .eq('discord_id', user.discordId);
+    if (error) throw new Error(`Failed to resolve linked achievement accounts: ${error.message}`);
+    for (const linkedUser of data || []) {
+      if (linkedUser.id) userIds.add(linkedUser.id);
+    }
+  }
+  return [...userIds];
+}
+
+async function requireSupabaseGroupRole(groupId: string, userIds: string[], allowedRoles: string[]) {
+  const { data, error } = await getSupabaseAdmin()
+    .from('group_members')
+    .select('user_id, role')
+    .eq('group_id', groupId)
+    .in('user_id', userIds);
+  if (error) throw new Error(`Failed to check achievement permissions: ${error.message}`);
+  const membership = (data || []).find(row => allowedRoles.includes(row.role));
+  if (!membership) throw new MemberRequestError(403, 'Forbidden');
+  return membership.user_id as string;
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    const user = await getRequestUser(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const groupId = request.nextUrl.searchParams.get('group_id') ?? '';
+    if (getDataBackend() === 'postgres') {
+      return NextResponse.json(await readStandaloneAchievements(user.id, groupId));
+    }
+
+    if (!groupId) throw new MemberRequestError(400, 'Missing group_id');
+    const userIds = await getSupabaseUserIds(user);
+    await requireSupabaseGroupRole(groupId, userIds, ['admin', 'officer', 'member']);
+    const supabase = getSupabaseAdmin();
+    const [{ data: definitions, error: definitionsError }, { data: savedAchievements, error: achievementsError }] = await Promise.all([
+      supabase.from('achievement_definitions').select('*').order('sort_order', { ascending: true }).order('id', { ascending: true }),
+      supabase.from('group_achievements').select('*').eq('group_id', groupId).order('created_at', { ascending: true }).order('id', { ascending: true }),
+    ]);
+    if (definitionsError) throw new Error(`Failed to load achievement definitions: ${definitionsError.message}`);
+    if (achievementsError) throw new Error(`Failed to load group achievements: ${achievementsError.message}`);
+    const savedByDefinition = new Map((savedAchievements || []).map(row => [row.achievement_id, row]));
+    const achievements = (definitions || []).map(definition => {
+      const saved = savedByDefinition.get(definition.id);
+      return {
+        ...(saved || {
+          id: `pending-${definition.id}`,
+          group_id: groupId,
+          achievement_id: definition.id,
+          current_value: 0,
+          is_unlocked: false,
+          created_at: '',
+          updated_at: '',
+        }),
+        definition,
+      };
+    });
+    return NextResponse.json({ achievements });
+  } catch (error) {
+    console.error('[achievements] Standalone read failed:', error);
+    return NextResponse.json({ error: error instanceof MemberRequestError ? error.message : 'Failed to load achievements' },
+      { status: error instanceof MemberRequestError ? error.status : 500 });
+  }
+}
 
 interface AchievementProgress {
   achievement_id: string;
@@ -23,7 +99,7 @@ async function calculateAchievementProgress(
       minRank: number,
       countAll: boolean = false
     ): Promise<number> {
-      const { data: characters } = await supabaseAdmin
+      const { data: characters } = await getSupabaseAdmin()
         .from('characters')
         .select('id, professions')
         .eq('group_id', groupId);
@@ -79,7 +155,7 @@ async function calculateAchievementProgress(
     const calculations: Record<string, () => Promise<number>> = {
       // Milestone achievements - based on member count
       'member_count': async () => {
-        const { count } = await supabaseAdmin
+        const { count } = await getSupabaseAdmin()
           .from('group_members')
           .select('id', { count: 'exact', head: true })
           .eq('group_id', groupId);
@@ -88,7 +164,7 @@ async function calculateAchievementProgress(
 
       // PvP achievements - based on siege wins
       'siege_wins': async () => {
-        const { data: sieges } = await supabaseAdmin
+        const { data: sieges } = await getSupabaseAdmin()
           .from('siege_events')
           .select('id')
           .eq('group_id', groupId)
@@ -99,7 +175,7 @@ async function calculateAchievementProgress(
       // Economy achievements
       'bank_deposits': async () => {
         // First get the bank for this clan
-        const { data: bank } = await supabaseAdmin
+        const { data: bank } = await getSupabaseAdmin()
           .from('guild_banks')
           .select('id')
           .eq('group_id', groupId)
@@ -110,7 +186,7 @@ async function calculateAchievementProgress(
           return 0;
         }
 
-        const { count } = await supabaseAdmin
+        const { count } = await getSupabaseAdmin()
           .from('bank_transactions')
           .select('id', { count: 'exact', head: true })
           .eq('bank_id', bank.id)
@@ -119,7 +195,7 @@ async function calculateAchievementProgress(
       },
 
       'caravan_complete': async () => {
-        const { count } = await supabaseAdmin
+        const { count } = await getSupabaseAdmin()
           .from('caravans')
           .select('id', { count: 'exact', head: true })
           .eq('group_id', groupId)
@@ -129,7 +205,7 @@ async function calculateAchievementProgress(
 
       'grandmaster_count': async () => {
         // Get grandmaster count from characters with grandmaster professions
-        const { data: characters } = await supabaseAdmin
+        const { data: characters } = await getSupabaseAdmin()
           .from('characters')
           .select('id, professions')
           .eq('group_id', groupId);
@@ -155,7 +231,7 @@ async function calculateAchievementProgress(
 
       // Community achievements
       'events_hosted': async () => {
-        const { count } = await supabaseAdmin
+        const { count } = await getSupabaseAdmin()
           .from('events')
           .select('id', { count: 'exact', head: true })
           .eq('group_id', groupId);
@@ -166,7 +242,7 @@ async function calculateAchievementProgress(
         const oneWeekAgo = new Date();
         oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
 
-        const { data: activities } = await supabaseAdmin
+        const { data: activities } = await getSupabaseAdmin()
           .from('activity_log')
           .select('user_id')
           .eq('group_id', groupId)
@@ -237,7 +313,7 @@ async function calculateAchievementProgress(
     };
 
     // Fetch all definitions
-    const { data: definitions } = await supabaseAdmin
+    const { data: definitions } = await getSupabaseAdmin()
       .from('achievement_definitions')
       .select('id, requirement_type, requirement_value');
 
@@ -276,59 +352,65 @@ async function calculateAchievementProgress(
 
 export async function POST(request: NextRequest) {
   try {
-    // Get auth token from header
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json(
-        { error: 'Missing or invalid authorization header' },
-        { status: 401 }
-      );
+    const user = await getRequestUser(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    let payload: unknown;
+    try { payload = await request.json(); } catch { throw new MemberRequestError(400, 'Invalid JSON body'); }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new MemberRequestError(400, 'Expected an object');
+    const body = payload as Record<string, unknown>;
+    const rawGroupId = body.group_id ?? body.clanId;
+    if (typeof rawGroupId !== 'string' || !rawGroupId) throw new MemberRequestError(400, 'Missing group_id');
+
+    if (getDataBackend() === 'postgres') {
+      if (!body.action || body.action === 'sync') {
+        return NextResponse.json(await syncStandaloneAchievements(user.id, rawGroupId));
+      }
+      if (body.action === 'update_progress') {
+        return NextResponse.json(await updateStandaloneAchievementProgress(user.id, rawGroupId,
+          typeof body.achievement_id === 'string' ? body.achievement_id : '', body.value));
+      }
+      throw new MemberRequestError(400, 'Unsupported achievement action');
     }
 
-    const token = authHeader.slice(7);
-    const { data: { user }, error: authError } = await supabaseAdmin.auth.getUser(token);
-
-    if (authError || !user) {
-      return NextResponse.json(
-        { error: 'Unauthorized' },
-        { status: 401 }
-      );
+    const userIds = await getSupabaseUserIds(user);
+    const authorizedUserId = await requireSupabaseGroupRole(rawGroupId, userIds, ['admin', 'officer']);
+    if (body.action === 'update_progress') {
+      const achievementId = typeof body.achievement_id === 'string' ? body.achievement_id : '';
+      const value = body.value;
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 2147483647) {
+        throw new MemberRequestError(400, 'Invalid achievement progress');
+      }
+      const supabase = getSupabaseAdmin();
+      const { data: definition, error: definitionError } = await supabase
+        .from('achievement_definitions').select('requirement_value').eq('id', achievementId).maybeSingle();
+      if (definitionError) throw new Error(`Failed to load achievement definition: ${definitionError.message}`);
+      if (!definition) throw new MemberRequestError(404, 'Achievement not found');
+      const unlocked = value >= definition.requirement_value;
+      const { error } = await supabase.from('group_achievements').upsert({
+        group_id: rawGroupId,
+        achievement_id: achievementId,
+        current_value: value,
+        is_unlocked: unlocked,
+        unlocked_at: unlocked ? new Date().toISOString() : null,
+        first_contributor_id: unlocked ? authorizedUserId : null,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'group_id,achievement_id' });
+      if (error) throw new Error(`Failed to update achievement progress: ${error.message}`);
+      return NextResponse.json({ success: true });
     }
 
-    const { clanId: groupId } = await request.json();
-
-    if (!groupId) {
-      return NextResponse.json(
-        { error: 'Missing group_id' },
-        { status: 400 }
-      );
-    }
-
-    // Verify user is admin/officer of the clan
-    const { data: membership } = await supabaseAdmin
-      .from('group_members')
-      .select('role')
-      .eq('group_id', groupId)
-      .eq('user_id', user.id)
-      .single();
-
-    if (!membership || !['admin', 'officer'].includes(membership.role)) {
-      return NextResponse.json(
-        { error: 'Insufficient permissions' },
-        { status: 403 }
-      );
-    }
+    if (body.action && body.action !== 'sync') throw new MemberRequestError(400, 'Unsupported achievement action');
 
     // Calculate achievement progress
-    const progress = await calculateAchievementProgress(groupId);
+    const progress = await calculateAchievementProgress(rawGroupId);
 
     // Upsert achievements with calculated values
     for (const achievement of progress) {
-      const { error: upsertError } = await supabaseAdmin
+      const { error: upsertError } = await getSupabaseAdmin()
         .from('group_achievements')
         .upsert(
           {
-            group_id: groupId,
+            group_id: rawGroupId,
             achievement_id: achievement.achievement_id,
             current_value: achievement.current_value,
             is_unlocked: achievement.is_unlocked,
@@ -341,7 +423,7 @@ export async function POST(request: NextRequest) {
         );
 
       if (upsertError) {
-        console.error('Error upserting achievement:', upsertError);
+        throw new Error(`Failed to save achievement progress: ${upsertError.message}`);
       }
     }
 
@@ -351,10 +433,10 @@ export async function POST(request: NextRequest) {
       achievements: progress,
     });
   } catch (error) {
-    console.error('Sync achievements error:', error);
+    console.error('[achievements] Mutation failed:', error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Internal server error' },
-      { status: 500 }
+      { error: error instanceof MemberRequestError ? error.message : 'Achievement update failed' },
+      { status: error instanceof MemberRequestError ? error.status : 500 }
     );
   }
 }

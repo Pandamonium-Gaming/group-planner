@@ -40,7 +40,15 @@ ci-logs.txt
 .env.local
 .env.*.local
 .env.local.*
+.env.stack
+.env.minio
+.env.garage
+.env.garage-client
+.env.icon-migration
+.env.rehearsal
 !.env.example
+!.env.stack.example
+!.env.icon-migration.example
 
 # vercel
 .vercel
@@ -52,5 +60,6 @@ next-env.d.ts
 # database sync temp files
 .tmp
 .backups
+.secrets/
 supabase/.temp
 test-output.txt

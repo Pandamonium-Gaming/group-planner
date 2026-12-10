@@ -3,6 +3,9 @@ import { createClient } from '@supabase/supabase-js';
 import { auth } from '@/auth';
 import { getServerAuthStack } from '@/lib/authStack';
 import { createCharacterTransfer, validateCharacterTransfer, TRANSFER_MAX_BYTES, TRANSFER_MAX_CHARACTERS } from '@/lib/characterTransfer';
+import { getDataBackend } from '@/server/data/backend';
+import { exportStandaloneCharacterTransfer, importStandaloneCharacterTransfer } from '@/server/groups/character-transfer-service';
+import { MemberRequestError } from '@/server/groups/member-request';
 
 async function authorize(request: NextRequest, groupId: string, gameSlug: string) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -43,6 +46,25 @@ function target(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  if (getDataBackend() === 'postgres') {
+    try {
+      const destination = target(request);
+      if (!destination) return NextResponse.json({ error: 'Invalid group or game' }, { status: 400 });
+      const userId = (await auth())?.user?.id;
+      if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      const document = await exportStandaloneCharacterTransfer(userId, destination.groupId, destination.gameSlug);
+      const json = JSON.stringify(document, null, 2);
+      if (Buffer.byteLength(json) > TRANSFER_MAX_BYTES) return NextResponse.json({ error: 'Export exceeds the 2 MB transfer limit' }, { status: 413 });
+      return new NextResponse(json, { headers: {
+        'Content-Type': 'application/json', 'Cache-Control': 'no-store',
+        'Content-Disposition': `attachment; filename="characters-${destination.gameSlug}.json"`,
+      } });
+    } catch (error) {
+      console.error('[character-transfer] Standalone export failed:', error);
+      return NextResponse.json({ error: error instanceof MemberRequestError ? error.message : 'Export failed' },
+        { status: error instanceof MemberRequestError ? error.status : 500 });
+    }
+  }
   try {
     const destination = target(request);
     if (!destination) return NextResponse.json({ error: 'Invalid group or game' }, { status: 400 });
@@ -72,6 +94,36 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (getDataBackend() === 'postgres') {
+    try {
+      const destination = target(request);
+      if (!destination) return NextResponse.json({ error: 'Invalid group or game' }, { status: 400 });
+      const userId = (await auth())?.user?.id;
+      if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      const body = await request.text();
+      if (Buffer.byteLength(body) > TRANSFER_MAX_BYTES) return NextResponse.json({ error: 'File exceeds 2 MB' }, { status: 413 });
+      let payload: { document?: unknown; apply?: unknown; token?: unknown; confirmation?: unknown };
+      let document;
+      try {
+        payload = JSON.parse(body);
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Invalid request');
+        document = validateCharacterTransfer(payload.document, destination.gameSlug);
+        if (payload.apply !== undefined && typeof payload.apply !== 'boolean') throw new Error('Invalid import action');
+      } catch (error) {
+        return NextResponse.json({ error: error instanceof Error ? error.message : 'Invalid transfer file' }, { status: 400 });
+      }
+      if (payload.apply && (payload.confirmation !== 'IMPORT' || typeof payload.token !== 'string')) {
+        return NextResponse.json({ error: 'Preview and explicit IMPORT confirmation are required' }, { status: 400 });
+      }
+      const result = await importStandaloneCharacterTransfer(userId, destination.groupId, destination.gameSlug,
+        document, payload.apply === true, payload.apply ? payload.token as string : null);
+      return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });
+    } catch (error) {
+      console.error('[character-transfer] Standalone request failed:', error);
+      return NextResponse.json({ error: error instanceof MemberRequestError ? error.message : 'Import failed' },
+        { status: error instanceof MemberRequestError ? error.status : 500 });
+    }
+  }
   try {
     const destination = target(request);
     if (!destination) return NextResponse.json({ error: 'Invalid group or game' }, { status: 400 });

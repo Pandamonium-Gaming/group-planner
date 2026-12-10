@@ -1,13 +1,11 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/lib/supabase';
-import { Event, EventWithRsvps, EventRsvp, GuestEventRsvp, RsvpStatus, EventRole, Announcement, countEventRoles, isEventTypeAllowedForGame } from '@/lib/events';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Event, EventWithRsvps, EventRsvp, GuestEventRsvp, RsvpStatus, EventRole, Announcement, isEventTypeAllowedForGame, withEventRoster } from '@/lib/events';
 import { postEventNotification, postAnnouncementNotification } from '@/lib/webhookClient';
 import { useToast } from '@/contexts/ToastContext';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { roleHasPermission } from '@/lib/permissions';
-import { getClientAuthStack } from '@/lib/authStack';
+import { apiFetch } from '@/lib/apiFetch';
 
 interface UseEventsReturn {
   events: EventWithRsvps[];
@@ -20,8 +18,9 @@ interface UseEventsReturn {
   cancelEvent: (id: string) => Promise<void>;
   deleteEvent: (id: string) => Promise<void>;
   // RSVP actions  
-  setRsvp: (eventId: string, status: RsvpStatus, role?: EventRole | null, characterId?: string, note?: string) => Promise<void>;
+  setRsvp: (eventId: string, status: RsvpStatus, role?: EventRole | null, characterId?: string, targetUserId?: string, note?: string) => Promise<RsvpStatus | void>;
   removeRsvp: (eventId: string) => Promise<void>;
+  removeGuestRsvp: (eventId: string, guestId: string) => Promise<void>;
   // Announcement actions
   createAnnouncement: (announcement: Omit<Announcement, 'id' | 'created_at' | 'updated_at'>, sendDiscordNotification: boolean) => Promise<void>;
   updateAnnouncement: (id: string, updates: Partial<Announcement>) => Promise<void>;
@@ -37,6 +36,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestGeneration = useRef(0);
 
   // Reset state when groupId or gameSlug changes (prevent stale data on route transition)
   useEffect(() => {
@@ -47,14 +47,14 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
     }, 0);
 
     return () => clearTimeout(timerId);
-  }, [groupId, gameSlug]);
+  }, [groupId, gameSlug, userId]);
 
   const fetchEventsViaApi = useCallback(async () => {
     if (!groupId) {
       throw new Error('Group is required to load events');
     }
 
-    const response = await fetch(
+    const response = await apiFetch(
       `/api/group/events?group_id=${encodeURIComponent(groupId)}&game_slug=${encodeURIComponent(gameSlug || 'aoc')}`,
       {
         method: 'GET',
@@ -71,27 +71,14 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
     const payload = (await response.json()) as {
       events?: Array<Event & { event_rsvps?: EventRsvp[]; guest_event_rsvps?: GuestEventRsvp[] }>;
       announcements?: Announcement[];
+      current_user_id?: string;
     };
 
-    const eventsWithRsvps: EventWithRsvps[] = (payload.events || []).map((event) => {
-      const rsvps = event.event_rsvps || [];
-      const guestRsvps: GuestEventRsvp[] = event.guest_event_rsvps || [];
-      return {
-        ...event,
-        rsvps,
-        guest_rsvps: guestRsvps,
-        rsvp_counts: {
-          attending: rsvps.filter((r: EventRsvp) => r.status === 'attending').length +
-            guestRsvps.filter(g => g.status === 'attending').length,
-          maybe: rsvps.filter((r: EventRsvp) => r.status === 'maybe').length +
-            guestRsvps.filter(g => g.status === 'maybe').length,
-          declined: rsvps.filter((r: EventRsvp) => r.status === 'declined').length +
-            guestRsvps.filter(g => g.status === 'declined').length,
-        },
-        role_counts: countEventRoles(rsvps, guestRsvps, event.game_slug),
-        user_rsvp: userId ? rsvps.find((r: EventRsvp) => r.user_id === userId) || null : null,
-      };
-    });
+    if (!Array.isArray(payload.events) || !Array.isArray(payload.announcements)
+      || payload.events.some(event => !Array.isArray(event.event_rsvps) || !Array.isArray(event.guest_event_rsvps))) {
+      throw new Error('Invalid event response');
+    }
+    const eventsWithRsvps = payload.events.map(event => withEventRoster(event, payload.current_user_id ?? userId));
 
     return {
       events: eventsWithRsvps,
@@ -99,111 +86,49 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
     };
   }, [gameSlug, groupId, userId]);
 
-  // Fetch all events with RSVPs
-  const fetchEvents = useCallback(async () => {
-    if (!groupId) return;
-
-    if (getClientAuthStack() === 'v2') {
-      const { events: eventsWithRsvps } = await fetchEventsViaApi();
-      setEvents(eventsWithRsvps);
-      return;
+  const callEventsApi = async <T,>(body: Record<string, unknown>, actionName: string): Promise<T> => {
+    const response = await apiFetch('/api/group/events', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json() as T & { error?: string; details?: string };
+    if (!response.ok) {
+      const message = payload.details || payload.error || `Failed to ${actionName} (${response.status})`;
+      setError(message);
+      throw new Error(message);
     }
+    return payload;
+  };
 
-    try {
-      const { data: eventsData, error: eventsError } = await supabase
-        .from('events')
-        .select(`
-          *,
-          event_rsvps (
-            *,
-            character:members(id, name, primary_archetype, secondary_archetype, ror_class, wow_class, wow_main_spec),
-            user:users(id, display_name)
-          ),
-          guest_event_rsvps (*)
-        `)
-        .eq('group_id', groupId)
-        .eq('game_slug', gameSlug || 'aoc')
-        .gte('starts_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()) // Last 24h + future
-        .order('starts_at', { ascending: true });
-
-      if (eventsError) throw eventsError;
-
-      // Transform to EventWithRsvps
-      const eventsWithRsvps: EventWithRsvps[] = (eventsData || []).map((event) => {
-        const rsvps = event.event_rsvps || [];
-        const guestRsvps: GuestEventRsvp[] = event.guest_event_rsvps || [];
-        return {
-          ...event,
-          rsvps,
-          guest_rsvps: guestRsvps,
-          rsvp_counts: {
-            attending: rsvps.filter((r: EventRsvp) => r.status === 'attending').length +
-              guestRsvps.filter(g => g.status === 'attending').length,
-            maybe: rsvps.filter((r: EventRsvp) => r.status === 'maybe').length +
-              guestRsvps.filter(g => g.status === 'maybe').length,
-            declined: rsvps.filter((r: EventRsvp) => r.status === 'declined').length +
-              guestRsvps.filter(g => g.status === 'declined').length,
-          },
-          role_counts: countEventRoles(rsvps, guestRsvps, event.game_slug),
-          user_rsvp: userId ? rsvps.find((r: EventRsvp) => r.user_id === userId) || null : null,
-        };
-      });
-
-      setEvents(eventsWithRsvps);
-    } catch (err) {
-      console.error('Error fetching events:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load events');
-    }
-  }, [groupId, userId]);
-
-  // Fetch announcements
-  const fetchAnnouncements = useCallback(async () => {
-    if (!groupId) return;
-
-    if (getClientAuthStack() === 'v2') {
-      const { announcements: apiAnnouncements } = await fetchEventsViaApi();
-      setAnnouncements(apiAnnouncements);
-      return;
-    }
-
-    try {
-      const { data, error: annError } = await supabase
-        .from('announcements')
-        .select('*')
-        .eq('group_id', groupId)
-        .order('is_pinned', { ascending: false })
-        .order('created_at', { ascending: false })
-        .limit(20);
-
-      if (annError) throw annError;
-      setAnnouncements(data || []);
-    } catch (err) {
-      console.error('Error fetching announcements:', err);
-    }
-  }, [fetchEventsViaApi, groupId]);
-
-  // Fetch all data
   const fetchData = useCallback(async () => {
+    const generation = ++requestGeneration.current;
     setLoading(true);
     setError(null);
 
-    if (groupId && getClientAuthStack() === 'v2') {
-      try {
-        const payload = await fetchEventsViaApi();
-        setEvents(payload.events);
-        setAnnouncements(payload.announcements);
-      } catch (err) {
-        console.error('Error fetching events via API:', err);
-        setError(err instanceof Error ? err.message : 'Failed to load events');
-      } finally {
-        setLoading(false);
-      }
+    if (!groupId) {
+      setEvents([]);
+      setAnnouncements([]);
+      setLoading(false);
       return;
     }
 
-    await Promise.all([fetchEvents(), fetchAnnouncements()]);
-    setLoading(false);
-  }, [fetchEvents, fetchAnnouncements, groupId, gameSlug, userId]);
+    try {
+      const payload = await fetchEventsViaApi();
+      if (generation !== requestGeneration.current) return;
+      setEvents(payload.events);
+      setAnnouncements(payload.announcements);
+    } catch (err) {
+      if (generation !== requestGeneration.current) return;
+      console.error('Error fetching events via API:', err);
+      setEvents([]);
+      setAnnouncements([]);
+      setError(err instanceof Error ? err.message : 'Failed to load events');
+    } finally {
+      if (generation === requestGeneration.current) setLoading(false);
+    }
+  }, [fetchEventsViaApi, groupId]);
 
   // Initial fetch
   useEffect(() => {
@@ -212,7 +137,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
         void fetchData();
       }, 0);
 
-      return () => clearTimeout(timerId);
+      return () => { clearTimeout(timerId); requestGeneration.current++; };
     }
   }, [groupId, fetchData]);
 
@@ -232,48 +157,15 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
       game_slug: gameSlug || 'aoc'
     };
 
-    if (getClientAuthStack() === 'v2') {
-      const response = await fetch('/api/group/events', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          action: 'create_event',
-          group_id: event.group_id,
-          event: eventWithGame,
-        }),
-      });
-
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-        const message = payload.details || payload.error || `Failed to create event (${response.status})`;
-        setError(message);
-        throw new Error(message);
-      }
-
-      const payload = (await response.json()) as { event?: Event };
-      if (sendDiscordNotification && payload.event) await notifySaved(payload.event.id);
-      await fetchData();
-      return payload.event || null;
-    }
-
-    const { data, error: createError } = await supabase
-      .from('events')
-      .insert(eventWithGame)
-      .select()
-      .single();
-
-    if (createError) {
-      setError(createError.message);
-      throw createError;
-    }
-
-    if (sendDiscordNotification) await notifySaved(data.id);
-
-    await fetchEvents();
-    return data;
+    const payload = await callEventsApi<{ event?: Event }>({
+      action: 'create_event',
+      group_id: event.group_id,
+      event: eventWithGame,
+    }, 'create event');
+    if (!payload.event?.id) throw new Error('Invalid event response');
+    if (sendDiscordNotification) await notifySaved(payload.event.id);
+    await fetchData();
+    return payload.event;
   };
 
   const notifySaved = async (id: string, announcement = false) => {
@@ -295,82 +187,22 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
       setError(message);
       throw new Error(message);
     }
-    if (getClientAuthStack() === 'v2') {
-      if (!groupId) {
-        throw new Error('Missing group id');
-      }
-
-      const response = await fetch('/api/group/events', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          action: 'update_event',
-          group_id: groupId,
-          id,
-          updates,
-        }),
-      });
-
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-        const message = payload.details || payload.error || `Failed to update event (${response.status})`;
-        setError(message);
-        throw new Error(message);
-      }
-
-      await fetchData();
-      return;
-    }
-
-    const { error: updateError } = await supabase
-      .from('events')
-      .update({ ...updates, updated_at: new Date().toISOString() })
-      .eq('id', id)
-      .select();
-
-    if (updateError) {
-      setError(updateError.message);
-      throw updateError;
-    }
-
-    await fetchEvents();
+    if (!groupId) throw new Error('Missing group id');
+    const { created_by: _creator, group_id: _group, ...editable } = updates;
+    await callEventsApi({
+      action: 'update_event',
+      group_id: groupId,
+      id,
+      updates: editable,
+    }, 'update event');
+    await fetchData();
   };
 
   // Cancel event
   const cancelEvent = async (id: string) => {
-    if (getClientAuthStack() === 'v2') {
-      if (!groupId) {
-        throw new Error('Missing group id');
-      }
-
-      const response = await fetch('/api/group/events', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          action: 'cancel_event',
-          group_id: groupId,
-          id,
-        }),
-      });
-
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-        const message = payload.details || payload.error || `Failed to cancel event (${response.status})`;
-        setError(message);
-        throw new Error(message);
-      }
-
-      await fetchData();
-      return;
-    }
-
-    await updateEvent(id, { is_cancelled: true });
+    if (!groupId) throw new Error('Missing group id');
+    await callEventsApi({ action: 'cancel_event', group_id: groupId, id }, 'cancel event');
+    await fetchData();
   };
 
   // Delete event
@@ -379,103 +211,9 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
       throw new Error('User not authenticated');
     }
 
-    if (getClientAuthStack() === 'v2') {
-      if (!groupId) {
-        throw new Error('Missing group id');
-      }
-
-      const response = await fetch('/api/group/events', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          action: 'delete_event',
-          group_id: groupId,
-          id,
-        }),
-      });
-
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-        const message = payload.details || payload.error || `Failed to delete event (${response.status})`;
-        setError(message);
-        throw new Error(message);
-      }
-
-      await fetchData();
-      return;
-    }
-
-    try {
-      // Fetch the event to check ownership and get group_id
-      const { data: event, error: fetchError } = await supabase
-        .from('events')
-        .select('created_by, group_id')
-        .eq('id', id)
-        .single();
-
-      if (fetchError) {
-        console.error('Error fetching event:', fetchError);
-        setError('Event not found');
-        throw new Error('Event not found');
-      }
-
-      if (!event) {
-        throw new Error('Event not found');
-      }
-
-      // Get user's role in this group
-      const { data: membership, error: membershipError } = await supabase
-        .from('group_members')
-        .select('role')
-        .eq('group_id', event.group_id)
-        .eq('user_id', userId)
-        .single();
-
-      if (membershipError) {
-        console.error('Error fetching user membership:', membershipError);
-        setError('Failed to check permissions');
-        throw new Error('Failed to check permissions');
-      }
-
-      if (!membership) {
-        throw new Error('User is not a member of this group');
-      }
-
-      const userRole = membership.role;
-      const isOwner = event.created_by === userId;
-
-      // Check permissions based on user's role
-      const canDeleteAny = roleHasPermission(userRole, 'events_delete_any');
-      const canDeleteOwn = roleHasPermission(userRole, 'events_delete_own');
-
-      if (!canDeleteAny && (!canDeleteOwn || !isOwner)) {
-        const errorMsg = 'You do not have permission to delete this event';
-        setError(errorMsg);
-        throw new Error(errorMsg);
-      }
-
-      // Proceed with deletion
-      const { error: deleteError } = await supabase
-        .from('events')
-        .delete()
-        .eq('id', id)
-        .select();
-
-      if (deleteError) {
-        console.error('Error deleting event:', deleteError);
-        setError(deleteError.message);
-        throw deleteError;
-      }
-
-      await fetchEvents();
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to delete event';
-      console.error('Error in deleteEvent:', errorMsg);
-      throw err;
-    }
+    if (!groupId) throw new Error('Missing group id');
+    await callEventsApi({ action: 'delete_event', group_id: groupId, id }, 'delete event');
+    await fetchData();
   };
 
   // Set RSVP
@@ -487,115 +225,40 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
     targetUserId?: string,
     note?: string
   ) => {
-    if (!userId) return;
-
-    if (getClientAuthStack() === 'v2') {
-      if (!groupId) {
-        throw new Error('Missing group id');
-      }
-
-      const response = await fetch('/api/group/events', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          action: 'set_rsvp',
-          group_id: groupId,
-          event_id: eventId,
-          status,
-          role: role || null,
-          character_id: characterId || null,
-          target_user_id: targetUserId || null,
-          note: note || null,
-        }),
-      });
-
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-        const message = payload.details || payload.error || `Failed to set RSVP (${response.status})`;
-        setError(message);
-        throw new Error(message);
-      }
-
-      await fetchData();
-      return;
+    if (!userId) throw new Error('User not authenticated');
+    if (!groupId) throw new Error('Missing group id');
+    const payload = await callEventsApi<{ status?: RsvpStatus }>({
+      action: 'set_rsvp',
+      group_id: groupId,
+      event_id: eventId,
+      status,
+      role: role || null,
+      character_id: characterId || null,
+      target_user_id: targetUserId || null,
+      note: note || null,
+    }, 'set RSVP');
+    if (!payload.status || !['attending', 'maybe', 'declined', 'waitlisted'].includes(payload.status)) {
+      throw new Error('Invalid RSVP response');
     }
-
-    // Use targetUserId if provided (admin responding on behalf), otherwise use current user
-    const rsvpUserId = targetUserId || userId;
-
-    const { error: rsvpError } = await supabase
-      .from('event_rsvps')
-      .upsert({
-        event_id: eventId,
-        user_id: rsvpUserId,
-        status,
-        role: role || null,
-        character_id: characterId || null,
-        note: note || null,
-        responded_at: new Date().toISOString(),
-      }, {
-        onConflict: 'event_id,user_id'
-      })
-      .select();
-
-    if (rsvpError) {
-      setError(rsvpError.message);
-      throw rsvpError;
-    }
-
-    // Refresh to get accurate counts
-    await fetchEvents();
+    await fetchData();
+    return payload.status;
   };
 
   // Remove RSVP
   const removeRsvp = async (eventId: string) => {
     if (!userId) return;
+    if (!groupId) throw new Error('Missing group id');
+    await callEventsApi({ action: 'remove_rsvp', group_id: groupId, event_id: eventId }, 'remove RSVP');
+    await fetchData();
+  };
 
-    if (getClientAuthStack() === 'v2') {
-      if (!groupId) {
-        throw new Error('Missing group id');
-      }
-
-      const response = await fetch('/api/group/events', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          action: 'remove_rsvp',
-          group_id: groupId,
-          event_id: eventId,
-        }),
-      });
-
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-        const message = payload.details || payload.error || `Failed to remove RSVP (${response.status})`;
-        setError(message);
-        throw new Error(message);
-      }
-
-      await fetchData();
-      return;
-    }
-
-    const { error: deleteError } = await supabase
-      .from('event_rsvps')
-      .delete()
-      .eq('event_id', eventId)
-      .eq('user_id', userId)
-      .select();
-
-    if (deleteError) {
-      setError(deleteError.message);
-      throw deleteError;
-    }
-
-    await fetchEvents();
+  const removeGuestRsvp = async (eventId: string, guestId: string) => {
+    if (!groupId) throw new Error('Missing group id');
+    await callEventsApi(
+      { action: 'remove_guest_rsvp', group_id: groupId, event_id: eventId, guest_id: guestId },
+      'remove guest RSVP'
+    );
+    await fetchData();
   };
 
   // Create announcement
@@ -603,138 +266,34 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
     announcement: Omit<Announcement, 'id' | 'created_at' | 'updated_at'>,
     sendDiscordNotification: boolean
   ) => {
-    if (getClientAuthStack() === 'v2') {
-      const response = await fetch('/api/group/events', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          action: 'create_announcement',
-          group_id: announcement.group_id,
-          announcement,
-        }),
-      });
-
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-        const message = payload.details || payload.error || `Failed to create announcement (${response.status})`;
-        setError(message);
-        throw new Error(message);
-      }
-
-      const payload = await response.json() as { announcement: Announcement };
-      if (sendDiscordNotification) await notifySaved(payload.announcement.id, true);
-      await fetchData();
-      return;
-    }
-
-    const { data, error: createError } = await supabase
-      .from('announcements')
-      .insert(announcement)
-      .select()
-      .single();
-
-    if (createError) {
-      setError(createError.message);
-      throw createError;
-    }
-
-    if (sendDiscordNotification) await notifySaved(data.id, true);
-
-    await fetchAnnouncements();
+    const payload = await callEventsApi<{ announcement?: Announcement }>({
+      action: 'create_announcement',
+      group_id: announcement.group_id,
+      announcement,
+    }, 'create announcement');
+    if (!payload.announcement?.id) throw new Error('Invalid announcement response');
+    if (sendDiscordNotification) await notifySaved(payload.announcement.id, true);
+    await fetchData();
   };
 
   // Update announcement
   const updateAnnouncement = async (id: string, updates: Partial<Announcement>) => {
-    if (getClientAuthStack() === 'v2') {
-      if (!groupId) {
-        throw new Error('Missing group id');
-      }
-
-      const response = await fetch('/api/group/events', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          action: 'update_announcement',
-          group_id: groupId,
-          id,
-          updates,
-        }),
-      });
-
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-        const message = payload.details || payload.error || `Failed to update announcement (${response.status})`;
-        setError(message);
-        throw new Error(message);
-      }
-
-      await fetchData();
-      return;
-    }
-
-    const { error: updateError } = await supabase
-      .from('announcements')
-      .update({ ...updates, updated_at: new Date().toISOString() })
-      .eq('id', id)
-      .select();
-
-    if (updateError) {
-      setError(updateError.message);
-      throw updateError;
-    }
-
-    await fetchAnnouncements();
+    if (!groupId) throw new Error('Missing group id');
+    const { created_by: _creator, group_id: _group, ...editable } = updates;
+    await callEventsApi({
+      action: 'update_announcement',
+      group_id: groupId,
+      id,
+      updates: editable,
+    }, 'update announcement');
+    await fetchData();
   };
 
   // Delete announcement
   const deleteAnnouncement = async (id: string) => {
-    if (getClientAuthStack() === 'v2') {
-      if (!groupId) {
-        throw new Error('Missing group id');
-      }
-
-      const response = await fetch('/api/group/events', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          action: 'delete_announcement',
-          group_id: groupId,
-          id,
-        }),
-      });
-
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-        const message = payload.details || payload.error || `Failed to delete announcement (${response.status})`;
-        setError(message);
-        throw new Error(message);
-      }
-
-      await fetchData();
-      return;
-    }
-
-    const { error: deleteError } = await supabase
-      .from('announcements')
-      .delete()
-      .eq('id', id)
-      .select();
-
-    if (deleteError) {
-      setError(deleteError.message);
-      throw deleteError;
-    }
-
-    await fetchAnnouncements();
+    if (!groupId) throw new Error('Missing group id');
+    await callEventsApi({ action: 'delete_announcement', group_id: groupId, id }, 'delete announcement');
+    await fetchData();
   };
 
   return {
@@ -748,6 +307,7 @@ export function useEvents(groupId: string | null, userId: string | null, gameSlu
     deleteEvent,
     setRsvp,
     removeRsvp,
+    removeGuestRsvp,
     createAnnouncement,
     updateAnnouncement,
     deleteAnnouncement,

@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Calendar } from 'lucide-react';
-import { Event, EventType, EventRole, EVENT_ROLE_FIELDS, getEventRolesForGame, utcToLocal, getEventTypesForGame, getCanonicalEventType, isEventTypeAllowedForGame } from '@/lib/events';
+import { Event, EventType, EventRole, EVENT_ROLE_FIELDS, getEventRolesForGame, localToUTC, utcToLocal, getEventTypesForGame, getCanonicalEventType, isEventTypeAllowedForGame } from '@/lib/events';
 import { useLanguage } from '@/contexts/LanguageContext';
 
 interface EventFormData {
@@ -43,6 +43,7 @@ interface EventFormProps {
   initialData?: Partial<Event>;
   groupId: string;
   userId: string;
+  timezone?: string;
   gameSlug?: string;
   onSubmit: (event: Omit<Event, 'id' | 'created_at' | 'updated_at' | 'is_cancelled'>, sendDiscordNotification: boolean) => Promise<void>;
   onCancel: () => void;
@@ -53,6 +54,7 @@ export function EventForm({
   initialData, 
   groupId,
   userId,
+  timezone = 'UTC',
   gameSlug = 'aoc',
   onSubmit, 
   onCancel,
@@ -63,8 +65,8 @@ export function EventForm({
     title: initialData?.title || '',
     description: initialData?.description || '',
     event_type: getCanonicalEventType(initialData?.event_type || 'other', gameSlug),
-    starts_at: initialData?.starts_at ? utcToLocal(initialData.starts_at) : '',
-    ends_at: initialData?.ends_at ? utcToLocal(initialData.ends_at) : '',
+    starts_at: initialData?.starts_at ? utcToLocal(initialData.starts_at, timezone) : '',
+    ends_at: initialData?.ends_at ? utcToLocal(initialData.ends_at, timezone) : '',
     location: initialData?.location || '',
     max_attendees: initialData?.max_attendees?.toString() || '',
     // AoC defaults
@@ -148,14 +150,22 @@ export function EventForm({
     setError(null);
 
     try {
+      const eventTime = (value: string, original?: string | null) => {
+        try {
+          return localToUTC(value, timezone, original);
+        } catch (error) {
+          if (error instanceof RangeError) throw new Error(t('event.invalidLocalTime'));
+          throw error;
+        }
+      };
       const eventData = {
         group_id: groupId,
         created_by: userId,
         title: formData.title.trim(),
         description: formData.description.trim() || null,
         event_type: formData.event_type,
-        starts_at: new Date(formData.starts_at).toISOString(),
-        ends_at: formData.ends_at ? new Date(formData.ends_at).toISOString() : null,
+        starts_at: eventTime(formData.starts_at, initialData?.starts_at),
+        ends_at: formData.ends_at ? eventTime(formData.ends_at, initialData?.ends_at) : null,
         location: formData.location.trim() || null,
         max_attendees: formData.max_attendees ? parseInt(formData.max_attendees) : null,
         // AoC role requirements
@@ -278,6 +288,7 @@ export function EventForm({
             <label htmlFor="event-starts-at" className="block text-sm font-medium text-slate-300 mb-2">
               Start Date & Time *
             </label>
+            <p className="mb-1 text-xs text-slate-400">{t('event.timesInTimezone', { timezone })}</p>
             <input
               id="event-starts-at"
               type="datetime-local"

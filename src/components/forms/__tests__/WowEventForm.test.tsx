@@ -1,10 +1,12 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { EventForm } from '../EventForm';
+import { SiegeEventForm } from '../SiegeEventForm';
 import { AnonymousGuestForm } from '../AnonymousGuestForm';
 import { GuestSignupForm } from '../GuestSignupForm';
 import { submitAnonymousGuestRsvp } from '@/lib/actions/anonymous-guest-rsvp';
 import { submitGuestRsvp } from '@/lib/actions/guest-rsvp';
+import { formatTime } from '@/lib/events';
 
 jest.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (key: string) => key }) }));
 jest.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ success: jest.fn(), error: jest.fn() }) }));
@@ -60,11 +62,11 @@ it('responds to visual viewport resize and pan, with whole-dialog scrolling at s
   expect(dialog).toHaveStyle({ top: '330px', left: '205px', maxHeight: '468px' });
   viewport.height = 120;
   viewport.offsetTop = 200;
-  fireEvent(viewport, new Event('resize'));
+  act(() => { viewport.dispatchEvent(new Event('resize')); });
   expect(dialog).toHaveStyle({ top: '260px', maxHeight: '88px' });
   expect(dialog).toHaveClass('overflow-y-auto', 'block');
   viewport.offsetTop = 250;
-  fireEvent(viewport, new Event('scroll'));
+  act(() => { viewport.dispatchEvent(new Event('scroll')); });
   expect(dialog).toHaveStyle({ top: '310px' });
   unmount();
   if (original) Object.defineProperty(window, 'visualViewport', original);
@@ -184,4 +186,53 @@ it('turns a legacy WoW siege into Dungeon when explicitly saving an edit', async
     initialData={{ ...initial, event_type: 'siege' }} onSubmit={submit} onCancel={jest.fn()} />);
   fireEvent.submit(screen.getByRole('button', { name: /Save/ }).closest('form')!);
   await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'dungeon' }), true));
+});
+
+it('creates start and end instants using the saved timezone, not the device timezone', async () => {
+  const submit = jest.fn().mockResolvedValue(undefined);
+  render(<EventForm groupId="group" userId="user" timezone="America/New_York"
+    initialData={{ title: 'Raid' }} onSubmit={submit} onCancel={jest.fn()} />);
+  fireEvent.change(document.getElementById('event-starts-at')!, { target: { value: '2026-07-01T19:00' } });
+  fireEvent.change(document.getElementById('event-ends-at')!, { target: { value: '2026-07-01T21:00' } });
+  fireEvent.submit(screen.getByRole('button', { name: 'Create Event' }).closest('form')!);
+  await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+    starts_at: '2026-07-01T23:00:00Z', ends_at: '2026-07-02T01:00:00Z',
+  }), true));
+  expect(formatTime(submit.mock.calls[0][0].starts_at, 'Europe/London')).toBe('00:00');
+  expect(formatTime(submit.mock.calls[0][0].ends_at, 'Europe/London')).toBe('02:00');
+});
+
+it('preserves both existing instants when editing, including a repeated clock hour', async () => {
+  const submit = jest.fn().mockResolvedValue(undefined);
+  render(<EventForm groupId="group" userId="user" timezone="America/New_York" isEditing
+    initialData={{ title: 'Raid', starts_at: '2026-11-01T06:30:00Z', ends_at: '2026-11-01T08:00:00Z' }}
+    onSubmit={submit} onCancel={jest.fn()} />);
+  expect(document.getElementById('event-starts-at')).toHaveValue('2026-11-01T01:30');
+  expect(document.getElementById('event-ends-at')).toHaveValue('2026-11-01T03:00');
+  fireEvent.submit(screen.getByRole('button', { name: /Save/ }).closest('form')!);
+  await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+    starts_at: '2026-11-01T06:30:00Z', ends_at: '2026-11-01T08:00:00Z',
+  }), true));
+});
+
+it.each(['2026-03-08T02:30', '2026-11-01T01:30'])('rejects nonexistent or ambiguous local time %s', async value => {
+  const submit = jest.fn();
+  render(<EventForm groupId="group" userId="user" timezone="America/New_York"
+    initialData={{ title: 'Raid' }} onSubmit={submit} onCancel={jest.fn()} />);
+  fireEvent.change(document.getElementById('event-starts-at')!, { target: { value } });
+  fireEvent.submit(screen.getByRole('button', { name: 'Create Event' }).closest('form')!);
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('event.invalidLocalTime'));
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('converts siege start and deadline in the saved timezone', async () => {
+  const submit = jest.fn().mockResolvedValue(undefined);
+  render(<SiegeEventForm timezone="America/New_York" initialData={{ title: 'Siege', target_name: 'Castle' }}
+    onSubmit={submit} onCancel={jest.fn()} />);
+  fireEvent.change(document.getElementById('siege-starts-at')!, { target: { value: '2026-07-01T19:00' } });
+  fireEvent.change(document.getElementById('siege-signup-deadline')!, { target: { value: '2026-07-01T18:00' } });
+  fireEvent.submit(document.getElementById('siege-starts-at')!.closest('form')!);
+  await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+    starts_at: '2026-07-01T23:00:00Z', declaration_ends_at: '2026-07-01T22:00:00Z',
+  })));
 });

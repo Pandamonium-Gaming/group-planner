@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
+import { findPublicEventsGroupBySlug } from '@/server/groups/group-repository';
 import { PublicClanEventsView } from '@/components/views/PublicClanEventsView';
 import { PublicEventsPageWrapper } from '@/components/views/PublicEventsPageWrapper';
 
@@ -9,11 +9,7 @@ interface PageProps {
 
 export async function generateMetadata(props: PageProps) {
   const params = await props.params;
-  const { data: group } = await supabase
-    .from('groups')
-    .select('name')
-    .eq('slug', params.group)
-    .single();
+  const group = await findPublicEventsGroupBySlug(params.group);
 
   return {
     title: group ? `${group.name} - Public Events` : 'Public Events',
@@ -22,17 +18,9 @@ export async function generateMetadata(props: PageProps) {
 
 export default async function PublicGroupEventsPage(props: PageProps) {
   const params = await props.params;
+  const group = await findPublicEventsGroupBySlug(params.group);
 
-  // Fetch group details
-  const { data: group, error } = await supabase
-    .from('groups')
-    .select('id, name, slug')
-    .eq('slug', params.group)
-    .single();
-
-  if (error || !group) {
-    redirect('/');
-  }
+  if (!group) redirect('/');
 
   return (
     <PublicEventsPageWrapper>
@@ -40,4 +28,3 @@ export default async function PublicGroupEventsPage(props: PageProps) {
     </PublicEventsPageWrapper>
   );
 }
-

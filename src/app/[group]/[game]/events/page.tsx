@@ -18,6 +18,8 @@ export default function EventsPage() {
     createAnnouncement,
     updateAnnouncement,
     deleteAnnouncement,
+    removeGuestRsvp,
+    error,
   } = useEvents(group?.id || null, userId, gameSlug, groupSlug);
 
   if (!group || !userId) {
@@ -25,6 +27,8 @@ export default function EventsPage() {
   }
 
   return (
+    <>
+    {error && <p role="alert" className="text-red-400">{error}</p>}
     <EventsList
       events={events}
       announcements={announcements}
@@ -41,11 +45,13 @@ export default function EventsPage() {
       onCancelEvent={cancelEvent}
       onDeleteEvent={deleteEvent}
       onRsvp={setRsvp}
+      onRemoveGuest={removeGuestRsvp}
       onCreateAnnouncement={async (announcementData, sendDiscordNotification) => {
         await createAnnouncement(announcementData, sendDiscordNotification);
       }}
       onUpdateAnnouncement={updateAnnouncement}
       onDeleteAnnouncement={deleteAnnouncement}
     />
+    </>
   );
 }
