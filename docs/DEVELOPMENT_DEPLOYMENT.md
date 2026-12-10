@@ -5,17 +5,27 @@
 The development deployment is **disabled by default** and is separate from
 production and the existing synthetic staging project. The CI job publishes
 a commit-tagged image after the checks pass; it requests a deployment only
-when the repository variable `DEV_DEPLOY_ENABLED` is set to `true`. Publishing
-and deployment have not yet been verified on GitHub Actions or this host.
+when the repository variable `DEV_DEPLOY_ENABLED` is set to `true`. GitHub
+Actions published the development image after a retry; the host has not yet
+pulled it and deployment remains disabled.
 
-The GitHub `Development` environment is restricted to `develop` and has no
-deployment secrets configured. The root-owned Compose, Garage and deployment
-scripts and the restricted sudo rule have been installed on the host.
+The GitHub `Development` environment is restricted to `develop` and has a
+dedicated restricted SSH key and pinned host key configured. The SSH key
+rejected shell commands and remote forwarding in host tests; the GitHub
+deployment path has not yet been tested end to end. A root-only temporary copy
+of that key remains on the host until the deployment path is verified.
+The root-owned Compose, Garage and deployment scripts and the restricted sudo
+rule have been installed on the host.
 An isolated development database and private Garage bucket have been
-provisioned with separate credentials; the root-owned environment file was
-initially created without a Discord client secret. Confirm the secret is
-configured before deploying. No application deployment or migration has been
-run against those development resources.
+provisioned with separate credentials. The root-owned environment file still
+needs the Discord client secret, and the host needs read access to the private
+development image. No application deployment or migration has been run
+against those development resources.
+The dedicated development HTTPS proxy is running. On 2026-12-10, the origin
+certificate verified and HTTP redirected to HTTPS; both origin and public
+HTTPS returned the expected 502 because the app was not running. A separate
+disposable loopback upstream returned HTTP 200 through both HTTPS paths.
+Certificate renewal and the application through this proxy remain untested.
 The installed Compose and Garage configuration passed a disposable synthetic
 host rehearsal on 2026-12-10 using the earlier staging image. This did not
 exercise GitHub image publishing, the deployment job or interactive OAuth.
@@ -69,11 +79,19 @@ exercise GitHub image publishing, the deployment job or interactive OAuth.
    and the independently verified server host-key entry in
    `DEV_SSH_KNOWN_HOSTS`. Do not send either private key or application
    secrets through chat.
-7. Configure and test HTTPS for `dev.groupplanner.app`, proxying only to
-   `127.0.0.1:31958`, and configure the development Discord OAuth callback.
-   Confirm firewall and DNS behaviour without changing production routing.
-   The application requires outbound access for Discord; PostgreSQL and
-   Garage remain on an internal network and publish no host ports.
+7. Configure and test HTTPS for `dev.groupplanner.app` with the pinned
+   [proxy Compose file](../docker/development/proxy.compose.yml) and
+   [Caddyfile](../docker/development/Caddyfile). Install both together in a
+   root-owned directory, then run `docker compose --project-name
+   group-planner-dev-proxy --file proxy.compose.yml up -d`. This Linux
+   host-networked proxy binds host ports 80 and 443 and forwards only to
+   `127.0.0.1:31958`. Caddy stores its certificate and account state in the
+   dedicated Compose volumes; preserve them for renewal. The proxy has no
+   administrative API. Check DNS, HTTP challenge access, the origin
+   certificate and public HTTPS without changing production routing. Any
+   future production service sharing these ports must be coordinated with
+   this proxy. Configure the development Discord OAuth callback. PostgreSQL
+   and Garage remain on an internal network and publish no host ports.
 8. Rehearse the complete path with disposable data and verify the image,
    migration, private icon access, interactive OAuth and readiness response.
    Only then set the repository variable `DEV_DEPLOY_ENABLED` to `true`.
