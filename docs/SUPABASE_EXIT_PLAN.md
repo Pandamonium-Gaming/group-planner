@@ -1217,6 +1217,12 @@ application data and require protected storage.
 
 #### Cutover checklist
 
+The Supabase compatibility API creates groups using migration
+`029_atomic_group_creation.sql`. Apply and verify that migration before
+deploying this API to any Supabase-backed environment. It is not applied by
+the standalone Prisma migration runner; do not make a live database change
+without separate approval.
+
 The reconciliation worktree scopes both bank backends by game. Legacy resource,
 currency and fulfilment mutations use the service-only transactional RPC in
 Supabase migration 028; it also revokes direct client bank writes and the older
@@ -1269,6 +1275,94 @@ and coordinate database and object-store snapshots under a write freeze. The
 local object export copied bytes and content type only, not bucket-level
 settings or credentials. A production backup design must cover all required
 metadata, encryption, off-site copies, restoration and retention.
+
+### Local PostgreSQL 16 to 17 upgrade
+
+The local `docker-compose.stack.yml` now uses PostgreSQL 17. PostgreSQL cannot
+read a version 16 data directory with a version 17 server. Do not delete the
+old volume, run `down --volumes`, or start the 17 database against that volume.
+The standalone baseline itself requires PostgreSQL 17.
+
+For the default **local development** stack, use a dump and restore into a new
+volume. This procedure restores application data as the local `postgres` user
+without source owners or grants; it is not a production migration or a
+procedure for a database with custom roles or ACLs.
+
+1. Stop the local app and any other writers. With the old PostgreSQL 16
+   container still running, make a custom-format dump to a protected location:
+
+   ```powershell
+   $dumpPath = 'C:\protected\gp16-upgrade.dump' # Choose a private path outside the repository.
+   docker exec group-planner-db pg_dump -U postgres -Fc -f /tmp/gp16-upgrade.dump group_planner
+   docker cp group-planner-db:/tmp/gp16-upgrade.dump $dumpPath
+   ```
+
+   Stop if either command fails. Verify the copied dump before removing the
+   temporary file from the old container. Keep the dump private, preserve the
+   old volume and take an independent backup before continuing.
+2. Stop the old database container without deleting its volume. Create an
+   override file, `docker-compose.stack.pg17.local.yml`, with the following
+   contents. Confirm the named destination volume does not already exist:
+
+   ```yaml
+   volumes:
+     group_planner_db_data:
+       name: guild-planner-stack_group_planner_db_data_pg17
+   ```
+
+3. Using both the stack file and override, start **only** the database service.
+   Wait until it is healthy, copy the dump into the new container, and restore:
+
+   ```powershell
+   docker compose -f docker-compose.stack.yml -f docker-compose.stack.pg17.local.yml up -d --wait db
+   docker cp $dumpPath group-planner-db:/tmp/gp16-upgrade.dump
+   docker exec group-planner-db pg_restore -U postgres -d group_planner --exit-on-error --no-owner --no-acl /tmp/gp16-upgrade.dump
+   ```
+
+   Stop immediately if any command fails; do not start the app. Remove the
+   temporary container files only after verifying the copy and restore.
+4. Verify the restored data and migration history before starting the app or
+   applying migrations. Do not apply a baseline blindly to an existing schema.
+   Keep the dump and old volume until the restored instance is verified; always
+   include the override in subsequent Compose commands. Decide separately how
+   long to retain and securely dispose of the dump.
+
+### Current-data migration rehearsal
+
+1. Obtain an authorised, protected current database export and matching icon
+   inventory. Finish source reads and disconnect before destination writes.
+   A preliminary rehearsal need not freeze production, but only a coordinated
+   post-freeze export can serve as the final cutover input.
+2. Restore to a separate access-restricted development database on the host;
+   never overwrite an existing development database without agreement. Disable
+   outbound notifications, jobs and external integrations. Treat the copy,
+   access and any exported files as production-sensitive.
+3. Compare the actual schema, constraints, migration history, identities and
+   permissions. Determine baseline adoption from that snapshot, not the
+   historical December mapping. Rehearse the subsequent migrations and check
+   representative application reads and writes.
+4. Import icons into a separate private bucket using the exclusive-writer
+   procedure above; verify inventories, bytes, references and anonymous denial.
+   Review failures and repeat the rehearsal before planning the cutover.
+
+### Production-hosting preparation
+
+1. Review host capacity and the impact of running development and production
+   on the same host. Define separate production Compose resources, database,
+   storage, credentials, networks and restricted deployment permissions.
+2. Configure firewall, DNS, HTTPS and certificate renewal and production
+   Discord OAuth. The current live site uses a different domain; verify its
+   routing remains unchanged until an approved switch.
+3. Implement and test scheduled encrypted PostgreSQL, role and Garage backups
+   to a separate R2 bucket, including daily operation, 30-day retention and
+   isolated recovery. Agree independent recovery of the encryption password
+   and access credentials before relying on them.
+4. Agree capacity and backup-age thresholds. Test readiness, certificate
+   expiry, capacity, backup freshness and actual Discord alert delivery.
+5. Document and rehearse cutover and rollback. Freeze source writes, capture a
+   fresh coordinated export and inventory, migrate and verify, then require
+   explicit approval before switching traffic. After standalone writes, rollback
+   requires reconciliation or an explicitly approved recovery point.
 
 ## Next Actions
 

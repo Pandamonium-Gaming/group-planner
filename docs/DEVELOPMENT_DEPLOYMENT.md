@@ -10,8 +10,12 @@ and deployment have not yet been verified on GitHub Actions or this host.
 
 The GitHub `Development` environment is restricted to `develop` and has no
 deployment secrets configured. The root-owned Compose, Garage and deployment
-scripts and the restricted sudo rule have been installed on the host; the
-development environment file and remaining prerequisites are not configured.
+scripts and the restricted sudo rule have been installed on the host.
+An isolated development database and private Garage bucket have been
+provisioned with separate credentials; the root-owned environment file was
+initially created without a Discord client secret. Confirm the secret is
+configured before deploying. No application deployment or migration has been
+run against those development resources.
 The installed Compose and Garage configuration passed a disposable synthetic
 host rehearsal on 2026-12-10 using the earlier staging image. This did not
 exercise GitHub image publishing, the deployment job or interactive OAuth.

@@ -33,6 +33,28 @@ it('inherits nullable/missing defaults and saves explicit dedicated permissions 
   expect(sent.rolePermissions.officer.id).toBeUndefined();
   expect(mockFetch.mock.calls[1][1].headers.Authorization).toBeUndefined();
 });
+
+it('shows unsupported Supabase permission changes as failed saves', async () => {
+  mockFetch
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ permissions: [] }) })
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: 'These permissions cannot be saved with the Supabase backend: events_manage_rsvps' }),
+    });
+  render(<PermissionsSettings groupId="legacy-group" userRole="admin" />);
+
+  const permission = await screen.findByRole('checkbox', { name: /permissions.events_manage_rsvps.name/ });
+  expect(permission).not.toBeChecked();
+  fireEvent.click(permission);
+  fireEvent.click(screen.getByRole('button', { name: 'Save Permissions' }));
+
+  expect(await screen.findByText(/cannot be saved with the Supabase backend/)).toBeInTheDocument();
+  expect(screen.queryByText('Permissions updated successfully!')).not.toBeInTheDocument();
+  const payload = JSON.parse(mockFetch.mock.calls[1][1].body);
+  expect(payload.rolePermissions.member.events_manage_rsvps).toBe(true);
+});
+
 it.each([
   { ok: false, status: 403, json: async () => ({ error: 'Forbidden' }) },
   { ok: true, json: async () => ({}) },

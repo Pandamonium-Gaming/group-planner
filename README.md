@@ -328,6 +328,10 @@ For Supabase-exit migration rehearsal, use the stack profile that runs both app 
 * [docker-compose.stack.yml](./docker-compose.stack.yml)
 * [.env.stack.example](./.env.stack.example)
 
+**Existing PostgreSQL 16 stacks:** do not start the PostgreSQL 17 image on
+the old data volume. Follow the [local major-version upgrade procedure](./docs/SUPABASE_EXIT_PLAN.md#local-postgresql-16-to-17-upgrade)
+first; it retains the original volume and restores into a separate one.
+
 ```powershell
 Copy-Item .env.stack.example .env.stack
 # First initialize Garage and put the generated bucket credentials in .env.stack,

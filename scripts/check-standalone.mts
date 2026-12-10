@@ -51,6 +51,7 @@ async function run() {
       resolve(root, 'scripts', '__tests__', 'guest-class-migration.test.mts'),
       resolve(root, 'scripts', '__tests__', 'trial-character-migration.test.mts'),
       resolve(root, 'scripts', '__tests__', 'delete-group-game-migration.test.mts'),
+      resolve(root, 'scripts', '__tests__', 'atomic-group-creation-migration.test.mts'),
       resolve(root, 'scripts', '__tests__', 'loaner-trigger-migration.test.mts'),
       resolve(root, 'scripts', '__tests__', 'guild-bank-migration.test.mts'),
       resolve(root, 'scripts', '__tests__', 'validate-game-writes-migration.test.mts')],

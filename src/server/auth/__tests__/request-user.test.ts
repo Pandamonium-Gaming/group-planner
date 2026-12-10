@@ -35,7 +35,14 @@ afterAll(() => {
 it('resolves a v1 bearer token to its Supabase identity even when an Auth.js session exists', async () => {
   mockAuth.mockResolvedValue({ user: { id: 'authjs-user', name: 'Auth.js User' } } as never);
   const getUser = jest.fn().mockResolvedValue({
-    data: { user: { id: 'supabase-user', user_metadata: { name: 'V1 User', provider_id: 'discord-id' } } },
+    data: { user: {
+      id: 'supabase-user',
+      user_metadata: { name: 'V1 User', provider_id: 'forged-discord-id' },
+      identities: [{
+        provider: 'discord',
+        identity_data: { sub: '123456789012345678' },
+      }],
+    } },
     error: null,
   });
   mockCreateClient.mockReturnValue({ auth: { getUser } } as never);
@@ -46,10 +53,27 @@ it('resolves a v1 bearer token to its Supabase identity even when an Auth.js ses
     id: 'supabase-user',
     displayName: 'V1 User',
     discordUsername: 'V1 User',
-    discordId: 'discord-id',
+    discordId: '123456789012345678',
   });
   expect(getUser).toHaveBeenCalledWith('v1-access-token');
   expect(mockAuth).not.toHaveBeenCalled();
+});
+
+it('does not trust editable Discord identity metadata when no verified Discord identity exists', async () => {
+  const getUser = jest.fn().mockResolvedValue({
+    data: { user: {
+      id: 'supabase-user',
+      user_metadata: { provider_id: '123456789012345678' },
+      identities: [{ provider: 'github', identity_data: { sub: '123456789012345678' } }],
+    } },
+    error: null,
+  });
+  mockCreateClient.mockReturnValue({ auth: { getUser } } as never);
+
+  await expect(getRequestUser(request('Bearer v1-access-token'))).resolves.toMatchObject({
+    id: 'supabase-user',
+    discordId: null,
+  });
 });
 
 it('resolves Auth.js identity in v2 when the request has no bearer token', async () => {

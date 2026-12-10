@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { GroupRole } from '@/lib/permissions';
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, type GroupRole } from '@/lib/permissions';
 import { auth } from '@/auth';
 import { getDataBackend } from '@/server/data/backend';
 import { standaloneOverrideRequest } from '@/server/permissions/override-route';
-import { permissionOverrideColumns } from '@/server/permissions/override-contract';
+import {
+  supabasePermissionOverrideColumns,
+  supabasePermissionOverrideSaveColumns,
+  supabaseUnsupportedPermissionColumns,
+} from '@/server/permissions/override-contract';
 
 interface PostgrestErrorWithDetails {
   code?: string;
@@ -147,7 +151,7 @@ export async function GET(request: NextRequest) {
     // Fetch permission overrides - may not exist if table hasn't been created yet
     const { data, error } = await supabaseAdmin
       .from('group_permission_overrides')
-      .select(permissionOverrideColumns)
+      .select(supabasePermissionOverrideColumns)
       .eq('group_id', groupId)
       .order('role', { ascending: true });
 
@@ -173,9 +177,13 @@ export async function POST(request: NextRequest) {
   if (getDataBackend() === 'postgres') return standaloneOverrideRequest(request, true);
   try {
     const body = await request.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+    }
     const { groupId, rolePermissions } = body;
 
-    if (!groupId || !rolePermissions) {
+    if (typeof groupId !== 'string' || !groupId
+      || !rolePermissions || typeof rolePermissions !== 'object' || Array.isArray(rolePermissions)) {
       return NextResponse.json({ error: 'Missing required fields: groupId and rolePermissions' }, { status: 400 });
     }
 
@@ -205,13 +213,40 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Forbidden - user is not an admin' }, { status: 403 });
     }
 
+    const unsupportedChanges = new Set<string>();
+    for (const [role, permissions] of Object.entries(rolePermissions)) {
+      if (!['admin', 'officer', 'member', 'trial', 'pending'].includes(role)
+        || !permissions || typeof permissions !== 'object' || Array.isArray(permissions)) {
+        return NextResponse.json({ error: 'Invalid permission role or values' }, { status: 400 });
+      }
+
+      for (const [permission, value] of Object.entries(permissions)) {
+        if (!Object.hasOwn(PERMISSIONS, permission) || typeof value !== 'boolean') {
+          return NextResponse.json({ error: 'Invalid permission field or value' }, { status: 400 });
+        }
+        if (supabaseUnsupportedPermissionColumns.has(permission)
+          && value !== DEFAULT_ROLE_PERMISSIONS[role as GroupRole].has(permission)) {
+          unsupportedChanges.add(permission);
+        }
+      }
+    }
+
+    if (unsupportedChanges.size) {
+      return NextResponse.json({
+        error: `These permissions cannot be saved with the Supabase backend: ${Array.from(unsupportedChanges).join(', ')}`,
+      }, { status: 409 });
+    }
+
     // Save each role's permissions
     const updates = Object.entries(rolePermissions).map(([role, permissions]) => {
       const permsRecord = permissions as Record<string, boolean>;
+      const compatiblePermissions = Object.fromEntries(
+        Object.entries(permsRecord).filter(([column]) => supabasePermissionOverrideSaveColumns.has(column)),
+      );
       return {
+        ...compatiblePermissions,
         group_id: groupId,
         role,
-        ...permsRecord,
         updated_at: new Date().toISOString(),
       };
     });

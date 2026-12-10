@@ -41,10 +41,12 @@ export async function getRequestUser(request: Request): Promise<RequestUser | nu
   const username = typeof metadata.full_name === 'string'
     ? metadata.full_name
     : typeof metadata.name === 'string' ? metadata.name : null;
+  const discordIdentity = user.identities?.find(identity => identity.provider === 'discord');
+  const discordId = discordIdentity?.identity_data?.sub;
 
   return {
     id: user.id,
-    discordId: typeof metadata.provider_id === 'string' ? metadata.provider_id : null,
+    discordId: typeof discordId === 'string' ? discordId : null,
     displayName: username,
     discordUsername: username,
     discordAvatar: typeof metadata.avatar_url === 'string' ? metadata.avatar_url : null,

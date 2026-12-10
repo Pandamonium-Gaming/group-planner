@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { PERMISSIONS } from '@/lib/permissions';
 
 export const permissionOverrideSelect = {
   id: true,
@@ -48,3 +49,13 @@ export const permissionOverrideSelect = {
 } satisfies Prisma.group_permission_overridesSelect;
 
 export const permissionOverrideColumns = Object.keys(permissionOverrideSelect).join(', ');
+
+export const supabaseUnsupportedPermissionColumns = new Set(['events_manage_rsvps', 'guild_bank_manage']);
+
+export const supabasePermissionOverrideColumns = Object.keys(permissionOverrideSelect)
+  .filter(column => !supabaseUnsupportedPermissionColumns.has(column))
+  .join(', ');
+
+export const supabasePermissionOverrideSaveColumns = new Set(
+  Object.keys(PERMISSIONS).filter(column => !supabaseUnsupportedPermissionColumns.has(column)),
+);

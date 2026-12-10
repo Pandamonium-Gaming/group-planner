@@ -188,6 +188,105 @@ it('creates a group for the authenticated user without using Supabase', async ()
   expect(createClient).not.toHaveBeenCalled();
 });
 
+it('creates the group and creator membership atomically on the Supabase backend', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  jest.mocked(auth).mockResolvedValue({ user: { id: 'legacy-user', discordId: null }, expires: '2099-01-01' });
+
+  const rpc = jest.fn().mockResolvedValue({
+    data: { id: 'group-1', slug: 'example', name: 'Example', group_icon_url: null },
+    error: null,
+  });
+  const client = {
+    rpc,
+  };
+  jest.mocked(createClient).mockReturnValue(client as never);
+
+  const response = await postGroup(createRequest({ slug: ' example ', name: ' Example ' }));
+
+  expect(response.status).toBe(201);
+  expect(await response.json()).toEqual({
+    group: { id: 'group-1', slug: 'example', name: 'Example', group_icon_url: null },
+  });
+  expect(createClient).toHaveBeenCalledWith('https://supabase.example', 'service-role', {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  expect(rpc).toHaveBeenCalledWith('create_group_with_creator', {
+    p_user_id: 'legacy-user',
+    p_slug: 'example',
+    p_name: 'Example',
+  });
+  expect(createStandaloneGroup).not.toHaveBeenCalled();
+});
+
+it('resolves Supabase-authenticated users from their bearer token', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.AUTH_STACK = 'v1';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-key';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+
+  const userClient = { auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: 'legacy-user' } }, error: null }) } };
+  const rpc = jest.fn().mockResolvedValue({
+    data: { id: 'group-1', slug: 'example', name: 'Example', group_icon_url: null },
+    error: null,
+  });
+  const adminClient = { rpc };
+  jest.mocked(createClient)
+    .mockReturnValueOnce(userClient as never)
+    .mockReturnValueOnce(adminClient as never);
+
+  const request = new NextRequest('http://localhost/api/groups', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer access-token' },
+    body: JSON.stringify({ slug: 'example', name: 'Example' }),
+  });
+  const response = await postGroup(request);
+
+  expect(response.status).toBe(201);
+  expect(userClient.auth.getUser).toHaveBeenCalledWith('access-token');
+  expect(createClient).toHaveBeenNthCalledWith(1, 'https://supabase.example', 'anon-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  expect(createClient).toHaveBeenNthCalledWith(2, 'https://supabase.example', 'service-role', {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+});
+
+it('returns a conflict for a duplicate Supabase group slug', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  jest.mocked(auth).mockResolvedValue({ user: { id: 'legacy-user', discordId: null }, expires: '2099-01-01' });
+  const rpc = jest.fn().mockResolvedValue({ data: null, error: { code: '23505', message: 'duplicate key' } });
+  jest.mocked(createClient).mockReturnValue({ rpc } as never);
+
+  const response = await postGroup(createRequest({ slug: 'example', name: 'Example' }));
+
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ error: 'A group with this slug already exists' });
+});
+
+it('returns an error when the atomic Supabase group creation RPC fails', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  jest.mocked(auth).mockResolvedValue({ user: { id: 'legacy-user', discordId: null }, expires: '2099-01-01' });
+
+  const rpc = jest.fn().mockResolvedValue({ data: null, error: { message: 'creator membership insert failed' } });
+  jest.mocked(createClient).mockReturnValue({ rpc } as never);
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+  try {
+    const response = await postGroup(createRequest({ slug: 'example', name: 'Example' }));
+    expect(response.status).toBe(500);
+    expect(rpc).toHaveBeenCalledTimes(1);
+  } finally {
+    log.mockRestore();
+  }
+});
+
 it('requires a signed-in user and valid group fields before creating', async () => {
   expect((await postGroup(createRequest({ slug: 'example', name: 'Example' }))).status).toBe(401);
   jest.mocked(auth).mockResolvedValue({ user: { id: 'local-user', discordId: null }, expires: '2099-01-01' });

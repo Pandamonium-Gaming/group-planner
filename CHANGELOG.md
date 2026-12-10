@@ -168,6 +168,9 @@
 
 ### Fixed
 
+* Restore Supabase group creation through a transactional server-only function; apply migration `029_atomic_group_creation.sql` before deploying this API to a Supabase-backed environment.
+* Keep Supabase permission editing compatible with its existing columns and reject unsupported permission changes explicitly.
+* Enforce the recruitment request size limit on streamed bodies and use verified Discord identity records for legacy API authentication.
 * Use saved time zones for event and siege scheduling and display, prevent unchanged times shifting during edits, and reject ambiguous or nonexistent daylight-saving times. Anonymous visitors see their device time zone; signed-in users are warned if their saved time zone cannot be loaded.
 
 * Normalized PostgreSQL manifest hashing to UTC so timestamp-with-time-zone rows produce the same digest across source and restore session time zones.
