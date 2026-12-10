@@ -13,6 +13,8 @@ import {
 } from '@/lib/events';
 import { EventCard } from '@/components/views/EventCard';
 import { Calendar, ChevronLeft, Users } from 'lucide-react';
+import { useViewerTimezone } from '@/hooks/useViewerTimezone';
+import { useLanguage } from '@/contexts/LanguageContext';
 
 interface PublicClanEventsViewProps {
   groupId: string;
@@ -22,6 +24,8 @@ interface PublicClanEventsViewProps {
 
 export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicClanEventsViewProps) {
   const { error: showError } = useToast();
+  const { t } = useLanguage();
+  const timezone = useViewerTimezone();
   const [events, setEvents] = useState<EventWithRsvps[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -54,6 +58,10 @@ export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicCl
 
     return () => clearTimeout(timerId);
   }, [groupId]);
+
+  if (!timezone) {
+    return <p role="alert" className="text-red-400">{t('event.timezoneUnavailable')}</p>;
+  }
 
   if (loading) {
     return (
@@ -113,7 +121,7 @@ export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicCl
             <EventCard
               key={event.id}
               event={event}
-              timezone="UTC"
+              timezone={timezone}
               groupId={groupId}
               userId="" // Anonymous user
               characters={[]}

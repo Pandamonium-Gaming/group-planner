@@ -64,7 +64,7 @@ export function useAuth(): UseAuthReturn {
     discord_username: null,
     discord_avatar: null,
     display_name: payloadUser.displayName,
-    timezone: 'UTC',
+    timezone: null,
   }), []);
 
   const fetchV2Profile = useCallback(async (fallbackProfile: UserProfile) => {
@@ -76,12 +76,12 @@ export function useAuth(): UseAuthReturn {
       });
 
       if (!response.ok) {
-        setProfile(fallbackProfile);
-        return;
+        throw new Error(`Failed to fetch v2 profile: ${response.status}`);
       }
 
       const payload = await response.json() as { profile?: UserProfile | null };
-      setProfile(payload.profile ?? fallbackProfile);
+      if (!payload.profile) throw new Error('V2 profile is missing');
+      setProfile(payload.profile);
     } catch (error) {
       console.error('Error fetching v2 profile:', error);
       setProfile(fallbackProfile);

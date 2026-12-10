@@ -12,6 +12,9 @@ The GitHub `Development` environment is restricted to `develop` and has no
 deployment secrets configured. The root-owned Compose, Garage and deployment
 scripts and the restricted sudo rule have been installed on the host; the
 development environment file and remaining prerequisites are not configured.
+The installed Compose and Garage configuration passed a disposable synthetic
+host rehearsal on 2026-12-10 using the earlier staging image. This did not
+exercise GitHub image publishing, the deployment job or interactive OAuth.
 
 ## Preparation
 

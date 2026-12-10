@@ -10,7 +10,7 @@ export interface UserProfile {
   discord_username: string | null;
   discord_avatar: string | null;
   display_name: string | null;
-  timezone: string;
+  timezone: string | null;
 }
 
 export async function signInWithDiscord(redirectTo?: string) {

@@ -168,6 +168,8 @@
 
 ### Fixed
 
+* Use saved time zones for event and siege scheduling and display, prevent unchanged times shifting during edits, and reject ambiguous or nonexistent daylight-saving times. Anonymous visitors see their device time zone; signed-in users are warned if their saved time zone cannot be loaded.
+
 * Normalized PostgreSQL manifest hashing to UTC so timestamp-with-time-zone rows produce the same digest across source and restore session time zones.
 * Avoided duplicate guild-bank error alerts when merging the API-error display with the standalone loading state.
 * Kept WoW healer roles compatible with standalone event waitlists and avoided selecting standalone-only waitlist columns from the legacy Supabase event API.

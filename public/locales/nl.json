@@ -418,6 +418,9 @@
     "deleteConfirm": "Weet je zeker dat je deze groep wilt verwijderen?"
   },
   "event": {
+    "timesInTimezone": "Tijden zijn in {{timezone}}.",
+    "timezoneUnavailable": "Je opgeslagen tijdzone kon niet worden geladen. Vernieuw de pagina en probeer het opnieuw.",
+    "invalidLocalTime": "Deze tijd bestaat niet of komt tweemaal voor door een klokverandering. Kies een andere tijd.",
     "createEvent": "Evenement aanmaken",
     "editEvent": "Evenement bewerken",
     "eventName": "Evenementnaam",

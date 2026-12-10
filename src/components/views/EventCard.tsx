@@ -210,6 +210,7 @@ export function EventCard({
                 <span className="flex items-center gap-1">
                   <Calendar size={14} />
                   {formatEventTime(event.starts_at, timezone)}
+                  <span className="text-xs text-slate-500">{timezone}</span>
                 </span>
                 {event.location && (
                   <span className="flex items-center gap-1">

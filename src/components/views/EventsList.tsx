@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import { Plus, Calendar, Megaphone, Pin, Trash2, Edit2, ExternalLink } from 'lucide-react';
 import { EventWithRsvps, Announcement, RsvpStatus, EventRole, Event } from '@/lib/events';
@@ -17,7 +17,7 @@ import { Skeleton } from '@/components/ui/Skeleton';
 interface EventsListProps {
   events: EventWithRsvps[];
   announcements: Announcement[];
-  timezone: string;
+  timezone: string | null;
   groupId: string;
   groupSlug?: string;
   gameSlug?: string;
@@ -37,7 +37,7 @@ interface EventsListProps {
 export function EventsList({
   events,
   announcements,
-  timezone, // Keep the timezone prop for backward compatibility
+  timezone,
   groupId,
   groupSlug,
   gameSlug = 'aoc',
@@ -53,8 +53,6 @@ export function EventsList({
   onUpdateAnnouncement,
   onDeleteAnnouncement,
 }: EventsListProps) {
-  // Detect user's local timezone using browser API
-  const localTimezone = typeof window !== 'undefined' && window.Intl ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC';
   const [showEventForm, setShowEventForm] = useState(false);
   const [showAnnouncementForm, setShowAnnouncementForm] = useState(false);
   const [editingEvent, setEditingEvent] = useState<EventWithRsvps | null>(null);
@@ -259,7 +257,7 @@ export function EventsList({
             onClick={() => setShowEventForm(true)}
             className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-lg transition-colors bg-indigo-500 hover:bg-indigo-600 text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             title="Create event"
-            disabled={loading || !canCreateEvent}
+            disabled={loading || !canCreateEvent || !timezone}
           >
             <Plus size={16} />
             {t('event.createEvent')}
@@ -268,7 +266,9 @@ export function EventsList({
       </div>
 
       {/* Events list */}
-      {upcomingEvents.length === 0 ? (
+      {!timezone ? (
+        <p role="alert" className="text-red-400">{t('event.timezoneUnavailable')}</p>
+      ) : upcomingEvents.length === 0 ? (
         <div className="text-center py-12 text-slate-500">
           <Calendar className="w-12 h-12 mx-auto mb-4 opacity-50" />
           <p>{t('event.noEvents')}</p>
@@ -282,7 +282,7 @@ export function EventsList({
             <EventCard
               key={event.id}
               event={event}
-              timezone={localTimezone}
+              timezone={timezone}
               groupId={groupId}
               userId={userId}
               characters={characters}
@@ -298,10 +298,11 @@ export function EventsList({
       )}
 
       {/* Create Event Modal */}
-      {showEventForm && (
+      {showEventForm && timezone && (
         <EventForm
           groupId={groupId}
           userId={userId}
+          timezone={timezone}
           gameSlug={gameSlug}
           onSubmit={handleCreateEvent}
           onCancel={() => setShowEventForm(false)}
@@ -309,10 +310,11 @@ export function EventsList({
       )}
 
       {/* Edit Event Modal */}
-      {editingEvent && (
+      {editingEvent && timezone && (
         <EventForm
           groupId={groupId}
           userId={userId}
+          timezone={timezone}
           gameSlug={gameSlug}
           initialData={editingEvent}
           onSubmit={handleEditEvent}

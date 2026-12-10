@@ -3,6 +3,7 @@
 // =====================================================
 
 import { GAMES } from '@/lib/games';
+import { Temporal } from '@js-temporal/polyfill';
 
 export type EventType = 'raid' | 'siege' | 'gathering' | 'social' | 'farming_glint' | 'farming_materials' | 'farming_gear' | 'farming_other' | 'other' | 'missions' | 'salvaging' | 'pirating' | 'bounty_hunting' | 'dungeon' | 'leveling' | 'world_pvp' | 'battleground_pvp' | 'arena_pvp';
 export type RsvpStatus = 'attending' | 'maybe' | 'declined' | 'waitlisted';
@@ -423,19 +424,19 @@ export function getRelativeTime(isoDate: string): string {
 /**
  * Convert local datetime-local input value to ISO with timezone
  */
-export function localToUTC(localDatetime: string, timezone: string): string {
-  // Parse the local datetime
-  const date = new Date(localDatetime);
-  return date.toISOString();
+export function localToUTC(localDatetime: string, timezone: string, original?: string | null): string {
+  if (original && utcToLocal(original, timezone) === localDatetime) return original;
+  return Temporal.PlainDateTime.from(localDatetime)
+    .toZonedDateTime(timezone, { disambiguation: 'reject' })
+    .toInstant().toString();
 }
 
 /**
  * Convert ISO date to datetime-local input value
  */
-export function utcToLocal(isoDate: string): string {
-  const date = new Date(isoDate);
-  // Format as YYYY-MM-DDTHH:mm for datetime-local input
-  return date.toISOString().slice(0, 16);
+export function utcToLocal(isoDate: string, timezone: string): string {
+  return Temporal.Instant.from(isoDate).toZonedDateTimeISO(timezone)
+    .toPlainDateTime().toString({ smallestUnit: 'minute' });
 }
 /**
  * Get event types for a specific game

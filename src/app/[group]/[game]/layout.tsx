@@ -222,7 +222,7 @@ export default function GameLayout({
     canManageMembers,
     hasPermission,
     userId: user?.id || null,
-    userTimezone: profile?.timezone || 'UTC',
+    userTimezone: profile?.timezone || null,
   };
 
   return (

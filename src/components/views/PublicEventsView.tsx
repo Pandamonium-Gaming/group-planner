@@ -8,6 +8,7 @@ import { useToast } from '@/contexts/ToastContext';
 import { Event, EventRsvp, GuestEventRsvp, EventWithRsvps, withEventRoster } from '@/lib/events';
 import { EventCard } from '@/components/views/EventCard';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { useViewerTimezone } from '@/hooks/useViewerTimezone';
 
 interface EventWithClanInfo extends EventWithRsvps {
   clan?: {
@@ -19,6 +20,7 @@ interface EventWithClanInfo extends EventWithRsvps {
 
 export function PublicEventsView() {
   const { t } = useLanguage();
+  const timezone = useViewerTimezone();
   const { error: showError } = useToast();
   const [events, setEvents] = useState<EventWithClanInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -71,6 +73,10 @@ export function PublicEventsView() {
     acc[groupName].events.push(event);
     return acc;
   }, {} as Record<string, { slug: string; events: EventWithClanInfo[] }>);
+
+  if (!timezone) {
+    return <p role="alert" className="text-red-400">{t('event.timezoneUnavailable')}</p>;
+  }
 
   if (loading) {
     return (
@@ -140,7 +146,7 @@ export function PublicEventsView() {
               <EventCard
                 key={event.id}
                 event={event}
-                timezone="UTC"
+                timezone={timezone}
                 groupId={event.group_id}
                 userId="" // Anonymous user
                 characters={[]}

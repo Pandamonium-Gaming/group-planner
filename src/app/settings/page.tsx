@@ -40,6 +40,10 @@ export default function SettingsPage() {
   // Save settings
   const handleSave = async () => {
     if (!user) return;
+    if (!profile?.timezone) {
+      setError(t('event.timezoneUnavailable'));
+      return;
+    }
     
     setSaving(true);
     setError(null);
@@ -206,6 +210,7 @@ export default function SettingsPage() {
             <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
               <select
                 value={timezone}
+                disabled={!profile?.timezone}
                 onChange={(e) => setTimezone(e.target.value)}
                 className="flex-1 px-4 py-3 bg-slate-800/60 border border-slate-700/50 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50 cursor-pointer appearance-none"
                 style={{
@@ -223,6 +228,7 @@ export default function SettingsPage() {
               </select>
               <button
                 onClick={detectTimezone}
+                disabled={!profile?.timezone}
                 className="shrink-0 px-4 py-3 bg-slate-800/60 hover:bg-slate-700/60 border border-slate-700/50 text-white rounded-xl transition-all cursor-pointer text-sm font-medium"
                 title={t('settings.autoDetect')}
               >
@@ -239,9 +245,9 @@ export default function SettingsPage() {
         </section>
 
         {/* Error */}
-        {error && (
+        {(error || !profile?.timezone) && (
           <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-4 text-red-400 text-sm">
-            {error}
+            {error || t('event.timezoneUnavailable')}
           </div>
         )}
 
@@ -255,7 +261,7 @@ export default function SettingsPage() {
           </Link>
           <button
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || !profile?.timezone}
             className="flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 text-white font-medium rounded-xl transition-all disabled:opacity-50 cursor-pointer shadow-lg shadow-indigo-500/25"
           >
             {saving ? (

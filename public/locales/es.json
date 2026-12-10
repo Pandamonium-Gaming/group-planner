@@ -418,6 +418,9 @@
     "deleteConfirm": "¿Estás seguro de que quieres eliminar este grupo?"
   },
   "event": {
+    "timesInTimezone": "Las horas están en {{timezone}}.",
+    "timezoneUnavailable": "No se ha podido cargar tu zona horaria guardada. Recarga la página e inténtalo de nuevo.",
+    "invalidLocalTime": "Esta hora no existe o se repite por un cambio de hora. Elige otra hora.",
     "createEvent": "Crear Evento",
     "editEvent": "Editar Evento",
     "eventName": "Nombre del Evento",

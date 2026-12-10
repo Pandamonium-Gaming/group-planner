@@ -418,6 +418,9 @@
     "deleteConfirm": "Are you sure you want to delete this party?"
   },
   "event": {
+    "timesInTimezone": "Times are in {{timezone}}.",
+    "timezoneUnavailable": "Your saved timezone could not be loaded. Reload the page and try again.",
+    "invalidLocalTime": "This time is invalid or occurs twice due to a clock change. Choose a different time.",
     "createEvent": "Create Event",
     "editEvent": "Edit Event",
     "eventName": "Event Name",

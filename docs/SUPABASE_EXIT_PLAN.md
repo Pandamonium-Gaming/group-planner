@@ -723,6 +723,12 @@ denial, loopback-only app port and internal database/storage network passed.
 This did not exercise the GitHub publishing or SSH deployment path, real
 Discord OAuth, external HTTPS or existing development data.
 
+On 2026-12-10, the installed development Compose and Garage configuration also
+passed those checks on the Docker host with separate disposable resources and
+the earlier synthetic staging image. The fixture resources were removed and
+the existing staging stack remained available. This did not test the current
+uncommitted application changes, a GitHub-published image or deployment job.
+
 ### Cutover and Recovery Gates
 
 The local restore exercise is evidence for one snapshot, not an approved
@@ -740,6 +746,15 @@ conditional-write checks in force. Backup, restore and monitoring checks are
 still required before any backend is treated as production-ready.
 
 #### Disposable recovery and monitoring rehearsal
+
+On 2026-12-10, the local disposable recovery rehearsal passed again with
+synthetic fixtures: baseline adoption, subsequent migrations, icon transfer,
+role and database restore, private storage checks, online backup, Restic
+snapshot history and corruption detection. This used only local disposable
+resources; it did not test the current live database or production backups.
+The standalone validation also applied all 15 migrations to a separate fresh
+synthetic database and passed 138 checks; its Garage-dependent check was
+skipped in that run and passed in the separate recovery rehearsal.
 
 On 2026-12-03, a synthetic-only rehearsal adopted the known public baseline,
 applied the remaining Prisma migrations, and imported icons into an isolated
