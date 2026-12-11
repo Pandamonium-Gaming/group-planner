@@ -91,6 +91,6 @@ printf 'touch /tmp/untrusted-bash-env-ran\n' > /tmp/untrusted-bash-env
 BASH_ENV=/tmp/untrusted-bash-env DOCKER_HOST=tcp://invalid COMPOSE_FILE=invalid "$deploy" "$sha"
 [[ ! -e /tmp/untrusted-bash-env-ran ]]
 calls=$(cat /tmp/deploy-calls)
-[[ $calls == *"ghcr.io/pandamonium-gaming/group-planner-development:$sha"* ]]
+[[ $calls == *"ghcr.io/pandamonium-gaming/group-planner:dev-$sha"* ]]
 [[ $calls == *"pull app"* && $calls == *"migrate deploy"* && $calls == *"up --detach --no-deps app"* ]]
 echo "Restricted development deployment checks passed."

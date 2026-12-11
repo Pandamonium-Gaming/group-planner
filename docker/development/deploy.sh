@@ -47,7 +47,7 @@ if [[ $sha != "$current" ]]; then
   exit 1
 fi
 
-image="ghcr.io/pandamonium-gaming/group-planner-development:$sha"
+image="ghcr.io/pandamonium-gaming/group-planner:dev-$sha"
 compose() {
   /usr/bin/env -i PATH="$PATH" HOME=/root DEV_APP_IMAGE="$image" \
     /usr/bin/docker compose --project-name group-planner-dev \

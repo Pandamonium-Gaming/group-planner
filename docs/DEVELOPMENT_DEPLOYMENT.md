@@ -4,28 +4,39 @@
 
 The development deployment is **disabled by default** and is separate from
 production and the existing synthetic staging project. The CI job publishes
-a commit-tagged image after the checks pass; it requests a deployment only
-when the repository variable `DEV_DEPLOY_ENABLED` is set to `true`. GitHub
-Actions published the development image after a retry; the host has not yet
-pulled it and deployment remains disabled.
+`ghcr.io/pandamonium-gaming/group-planner:dev-<commit-sha>` after the checks
+pass, with image metadata identifying it as a development build. It requests a
+deployment only when the repository variable `DEV_DEPLOY_ENABLED` is set to
+`true`. Automated deployment remains disabled.
 
 The GitHub `Development` environment is restricted to `develop` and has a
 dedicated restricted SSH key and pinned host key configured. The SSH key
-rejected shell commands and remote forwarding in host tests; the GitHub
-deployment path has not yet been tested end to end. A root-only temporary copy
-of that key remains on the host until the deployment path is verified.
+rejected shell commands and remote forwarding in host tests. On 2026-12-11,
+the restricted key also successfully requested the current deployment over
+loopback SSH with a temporary registry login. The GitHub deployment path has
+not yet been tested end to end. A root-only temporary copy of that key
+remains on the host until the deployment path is verified.
 The root-owned Compose, Garage and deployment scripts and the restricted sudo
 rule have been installed on the host.
 An isolated development database and private Garage bucket have been
-provisioned with separate credentials. The root-owned environment file still
-needs the Discord client secret, and the host needs read access to the private
-development image. No application deployment or migration has been run
-against those development resources.
+provisioned with separate credentials. On 2026-12-11, the image for
+`af126d1e64552e97ab8a886721a6677c7ccf8d02` from the previous
+`group-planner-development` package was deployed manually to those resources
+with a temporary registry login, which was removed afterward. The old package
+is public and remains in place until the replacement has been verified.
+The standalone migrations and local and public anonymous session checks passed.
+A synthetic icon was readable through the application while anonymous direct
+bucket access was denied; the fixture was removed. The Discord authorization
+redirect used the expected client and callback. The user reported successful
+interactive sign-in, and an active development session was confirmed without
+inspecting account details. Anonymous access to the new package and the
+GitHub-to-host deployment path remain to be tested before enabling automated
+deployment.
 The dedicated development HTTPS proxy is running. On 2026-12-10, the origin
-certificate verified and HTTP redirected to HTTPS; both origin and public
-HTTPS returned the expected 502 because the app was not running. A separate
-disposable loopback upstream returned HTTP 200 through both HTTPS paths.
-Certificate renewal and the application through this proxy remain untested.
+certificate verified and HTTP redirected to HTTPS. A separate disposable
+loopback upstream returned HTTP 200 through both HTTPS paths. On 2026-12-11,
+the deployed application's public homepage and anonymous session endpoint
+also returned HTTP 200. Certificate renewal remains untested.
 The installed Compose and Garage configuration passed a disposable synthetic
 host rehearsal on 2026-12-10 using the earlier staging image. This did not
 exercise GitHub image publishing, the deployment job or interactive OAuth.
@@ -51,10 +62,11 @@ exercise GitHub image publishing, the deployment job or interactive OAuth.
    continue if the bucket is absent. A fresh database receives the Prisma
    migrations; retaining existing development data requires a separately
    reviewed schema, identity and icon migration.
-4. Configure the host to pull the development package from GitHub Container
-   Registry, including a root-owned read-only registry credential if the
-   package is private. Verify access without exposing the credential. The
-   image tag can be changed by registry writers; protect registry permissions.
+4. Make the new shared container package public and verify the host can pull
+   the development image anonymously. A newly published package may initially
+   be private; retain the old package until the replacement is verified.
+   The image tag can be changed by registry writers; protect registry
+   permissions. Production releases should use verified image digests.
 5. Install the reviewed [deployment script](../docker/development/deploy.sh)
    as root-owned, non-writable `/usr/local/sbin/group-planner-dev-deploy` and
    the [SSH command](../docker/development/ssh-command.sh) as root-owned,

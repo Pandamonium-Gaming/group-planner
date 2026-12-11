@@ -144,15 +144,19 @@ jobs:
 
       - name: Build standalone development image
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}-development:${GITHUB_SHA}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:dev-${GITHUB_SHA}"
           docker build --build-arg NEXT_PUBLIC_AUTH_STACK=v2 \
-            --build-arg NEXT_PUBLIC_SITE_URL=https://dev.groupplanner.app --tag "$image" .
+            --build-arg NEXT_PUBLIC_SITE_URL=https://dev.groupplanner.app \
+            --label "org.opencontainers.image.title=Group Planner (development)" \
+            --label "org.opencontainers.image.description=Development build; not a production release" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" --tag "$image" .
 
       - name: Publish commit-tagged development image
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}-development:${GITHUB_SHA}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:dev-${GITHUB_SHA}"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$image"
 
