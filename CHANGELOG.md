@@ -125,6 +125,7 @@
 
 ### Changed
 
+* Publish development images in the shared `group-planner` package with `dev-<commit-sha>` tags and development-specific image metadata.
 * Retained uploaded group-icon versions, including when a database update has an uncertain outcome, so in-progress backups can recover snapshot references.
 * Added game-scoped standalone bank models and service operations, with isolated Ashes and WoW inventories and currency; fresh standalone databases require migration 013. Adoption has been rehearsed only for the inspected local production snapshot.
 * Re-enabled game-scoped bank API requests and legacy bank mutations after reconciling authorization, game isolation and atomic transactions.
