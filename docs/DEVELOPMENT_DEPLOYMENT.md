@@ -8,15 +8,16 @@ production and the existing synthetic staging project. The CI job publishes
 pass, with image metadata identifying it as a development build. It requests a
 deployment when the repository variable `DEV_DEPLOY_ENABLED` is `true`, or for
 a one-off rehearsal when `DEV_DEPLOY_REHEARSAL_SHA` equals the exact commit
-SHA. Automated deployment remains disabled.
+SHA. Automated deployment is enabled after the successful rehearsal below.
 
 The GitHub `Development` environment is restricted to `develop` and has a
 dedicated restricted SSH key and pinned host key configured. The SSH key
 rejected shell commands and remote forwarding in host tests. On 2026-12-11,
 the restricted key also successfully requested the current deployment over
-loopback SSH with a temporary registry login. The GitHub deployment path has
-not yet been tested end to end. A root-only temporary copy of that key
-remains on the host until the deployment path is verified.
+loopback SSH with a temporary registry login. On 2026-12-12, a SHA-specific
+GitHub Actions rehearsal deployed successfully, followed by a successful
+rerun through the normal automatic-deployment gate. The temporary root-only
+key copies were removed; the restricted authorized key remains installed.
 The root-owned Compose, Garage and deployment scripts and the restricted sudo
 rule have been installed on the host.
 An isolated development database and private Garage bucket have been
@@ -34,8 +35,9 @@ A synthetic icon was readable through the application while anonymous direct
 bucket access was denied; the fixture was removed. The Discord authorization
 redirect used the expected client and callback. The user reported successful
 interactive sign-in, and an active development session was confirmed without
-inspecting account details. The GitHub-to-host deployment path remains to be
-tested before enabling automated deployment.
+inspecting account details. Both GitHub deployment runs passed the local
+session check, and the public homepage and anonymous session endpoint passed
+afterward.
 The dedicated development HTTPS proxy is running. On 2026-12-10, the origin
 certificate verified and HTTP redirected to HTTPS. A separate disposable
 loopback upstream returned HTTP 200 through both HTTPS paths. On 2026-12-11,
