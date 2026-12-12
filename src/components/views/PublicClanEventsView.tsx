@@ -15,6 +15,7 @@ import { EventCard } from '@/components/views/EventCard';
 import { Calendar, ChevronLeft, Users } from 'lucide-react';
 import { useViewerTimezone } from '@/hooks/useViewerTimezone';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { usePublicEventRsvp } from '@/hooks/usePublicEventRsvp';
 
 interface PublicClanEventsViewProps {
   groupId: string;
@@ -26,6 +27,7 @@ export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicCl
   const { error: showError } = useToast();
   const { t } = useLanguage();
   const timezone = useViewerTimezone();
+  const { userId, rsvp } = usePublicEventRsvp();
   const [events, setEvents] = useState<EventWithRsvps[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -117,21 +119,26 @@ export function PublicClanEventsView({ groupId, groupName, groupSlug }: PublicCl
         </div>
       ) : (
         <div className="space-y-4">
-          {events.map((event) => (
-            <EventCard
-              key={event.id}
-              event={event}
-              timezone={timezone}
-              groupId={groupId}
-              userId="" // Anonymous user
-              characters={[]}
-              onRsvp={() => {
-                // Public events don't support member RSVP, only guest signup
-              }}
-              isPublicView={true}
-              onGuestSignup={fetchPublicEvents}
-            />
-          ))}
+          {events.map((event) => {
+            const viewerEvent = { ...event, user_rsvp: event.rsvps.find(row => row.user_id === userId) ?? null };
+            return (
+              <EventCard
+                key={event.id}
+                event={viewerEvent}
+                timezone={timezone}
+                groupId={groupId}
+                userId={userId}
+                characters={[]}
+                onRsvp={async (status, role) => {
+                  const saved = await rsvp(viewerEvent, status, role);
+                  await fetchPublicEvents();
+                  return saved;
+                }}
+                isPublicView={true}
+                onGuestSignup={fetchPublicEvents}
+              />
+            );
+          })}
         </div>
       )}
     </div>

@@ -1329,6 +1329,38 @@ procedure for a database with custom roles or ACLs.
 
 ### Current-data migration rehearsal
 
+On 2026-12-12, an authorised, certificate-verified read-only production
+connection captured a public-schema archive and the icon references from the
+same database snapshot. One referenced icon was downloaded and checksummed.
+The source was not frozen, so object bytes cannot be proved to represent the
+database snapshot's exact point in time. The archive excludes Supabase Auth
+users and sessions, and does not restore source ownership or ACLs; it is not
+a complete production recovery backup.
+
+The archive and icon bundle were transferred to a separate, access-restricted
+host directory. A fresh PostgreSQL container on an internal-only network
+restored all 58 public tables with matching counts and digests and validated
+constraints. Its schema-only archive matched the earlier rehearsed snapshot;
+the legacy migration-history and resource-catalog digests also matched.
+On a separate clone, the reviewed baseline and three equivalent legacy
+migrations were marked applied, the remaining 11 migrations completed, and
+Prisma reported no model differences.
+
+Read-only application checks passed for 25 profiles and one group; permission
+service consistency passed for 23 memberships, including two trial members.
+A separate private Garage bucket imported the captured icon, verified its
+bytes and application service read-back, passed an idempotent retry, and denied
+anonymous object access. An isolated app verified the homepage, anonymous
+session and icon HTTP route. A temporary synthetic session linked to a captured
+member also verified authenticated group reads and anonymous denial; it did
+not test interactive Discord OAuth. No outbound jobs were enabled, and no
+production writes or cutover were performed.
+
+The capture and results are preliminary: this does not prove live source
+permissions, coordinated object consistency, Supabase Auth migration, real
+OAuth, production backup recovery, or rollback. A final cutover still requires
+a fresh coordinated post-freeze capture and explicit approval.
+
 1. Obtain an authorised, protected current database export and matching icon
    inventory. Finish source reads and disconnect before destination writes.
    A preliminary rehearsal need not freeze production, but only a coordinated
@@ -1369,9 +1401,10 @@ procedure for a database with custom roles or ACLs.
 Production-readiness inventory on 2026-12-05 found a GitHub `Production`
 environment but no repository or environment secret names and no backup or
 deployment workflow. The only available database evidence is the historical
-2026-12-01 snapshot; no newer database snapshot or matching icon inventory was
-staged. No GitHub settings, secrets, workflows, production bucket or alert
-destination were created or changed. For planning only, propose alerting when
+2026-12-01 snapshot at that time. The preliminary 2026-12-12 public-schema and
+icon capture above is newer but was not taken under a write freeze. No GitHub
+settings, secrets, workflows, production bucket or alert destination were
+created or changed during that inventory. For planning only, propose alerting when
 the last verified backup is older than 36 hours or local backup/Garage free
 space is below 10 GiB. These thresholds are not operator-approved or configured.
 

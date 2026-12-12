@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { TrendingUp, TrendingDown, Package, Search, Coins } from 'lucide-react';
 import { Modal, ModalFooter } from '@/components/ui/Modal';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -16,6 +16,7 @@ interface BankTransactionFormProps {
   onSubmit: (resourceId: string, quantity: number, notes?: string) => Promise<void>;
   transactionType: TransactionType;
   resourceCatalog: ResourceCatalog[];
+  initialResource?: ResourceCatalog | null;
   inventoryQuantity?: (resourceId: string) => number; // For withdraw limits
   onGoldSubmit?: (amount: number, notes?: string) => Promise<void>;
   goldBalance?: number;
@@ -31,6 +32,7 @@ export function BankTransactionForm({
   onSubmit,
   transactionType,
   resourceCatalog,
+  initialResource = null,
   inventoryQuantity,
   onGoldSubmit,
   goldBalance = 0,
@@ -55,7 +57,7 @@ export function BankTransactionForm({
 
     const timerId = setTimeout(() => {
       setSearchQuery('');
-      setSelection(null);
+      setSelection(initialResource ? { type: 'resource', resource: initialResource } : null);
       setQuantity('');
       setSilver('');
       setCopper('');
@@ -65,7 +67,7 @@ export function BankTransactionForm({
     }, 0);
 
     return () => clearTimeout(timerId);
-  }, [isOpen]);
+  }, [isOpen, initialResource]);
 
   // Filter resources
   const filteredResources = resourceCatalog.filter((resource) => {

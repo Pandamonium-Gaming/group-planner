@@ -124,3 +124,37 @@ checks the anonymous v2 session endpoint. A failed health check fails the job
 but does **not** undo a database migration or automatically roll back the
 application. Review migrations for compatibility before merging. Development
 backups are not configured.
+
+## Temporary snapshot test
+
+On 2026-12-12, `dev.groupplanner.app` was temporarily routed to a separate
+disposable copy of the captured production public schema and icon, using the
+development Discord OAuth client. This capture was not taken under a write
+freeze. Changes made in the test do not affect production or the original
+development database and may be discarded. The snapshot contains real data:
+normal application access controls apply, and records designated public can
+be visible without signing in. The proxy sends a `noindex` header; this is not
+an access control.
+
+The snapshot has its own PostgreSQL, Garage bucket and app, bound to loopback
+port `31959`. Copied Discord webhook destinations were removed from the working
+copy, and standalone notification delivery, achievement sync and ship
+maintenance are disabled. The original development stack remains on port
+`31958`; automatic development deployments continue to target that stack,
+not the snapshot. Discord authorization redirect, public HTTPS, anonymous
+session, icon bytes and private object access were checked. Interactive
+Discord sign-in and selected application writes were tested by the user.
+Second-account permission testing remains outstanding.
+
+The original and snapshot proxy configurations and a root-only rollback
+script are retained in `/opt/group-planner-snapshot-dev-20261212`. To return
+the hostname to the original development stack, run on the host as root:
+
+```bash
+/opt/group-planner-snapshot-dev-20261212/snapshot-restore-development.sh
+```
+
+The script refuses to overwrite a proxy configuration changed since the
+snapshot switch. Restoring the route does not delete the snapshot resources;
+remove those separately only after testing is complete and their contents
+are no longer needed.

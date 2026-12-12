@@ -77,7 +77,7 @@ export function EventCard({
   
   // Check if user is admin
   const isV2 = getClientAuthStack() === 'v2';
-  const isAdmin = isV2 ? hasPermission('events_manage_rsvps') : hasPermission('events_edit_any') || canManage;
+  const isAdmin = !isPublicView && (isV2 ? hasPermission('events_manage_rsvps') : hasPermission('events_edit_any') || canManage);
   
   // Get unique users from all characters for admin selector
   const uniqueUsers = Array.from(new Map(
@@ -664,8 +664,7 @@ export function EventCard({
           )}
           {!event.is_cancelled && !isPast && (
             <div className="space-y-3">
-              {/* For public events with anonymous users, show anonymous signup only */}
-              {event.is_public && !userId && (
+              {event.is_public && (isPublicView || !userId) && (
                 <AnonymousGuestForm 
                   eventId={event.id}
                   gameSlug={event.game_slug}
@@ -673,6 +672,7 @@ export function EventCard({
                 />
               )}
 
+              {!!userId && <>
               {/* Admin mode toggle - only show for admins */}
               {isAdmin && (
                 <div className="p-2 bg-slate-800/50 border border-amber-500/30 rounded-lg">
@@ -916,6 +916,7 @@ export function EventCard({
                   </button>
                 </div>
               </div>
+              </>}
             </div>
           )}
 

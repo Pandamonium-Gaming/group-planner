@@ -22,6 +22,10 @@ const nextConfig: NextConfig = {
   },
   // Configure image optimization for external domains
   images: {
+    localPatterns: [
+      { pathname: '/api/group/icons' },
+      { pathname: '**', search: '' },
+    ],
     remotePatterns: [
       {
         protocol: 'https',

@@ -4,6 +4,7 @@
 
 ### Added
 
+* Added direct withdrawal of an available resource from its guild-bank inventory card.
 * Added a pinned development HTTPS proxy configuration for the isolated standalone deployment.
 * Added commit-tagged standalone development images and an opt-in, restricted SSH deployment path. Deployment remains disabled until its isolated server configuration, credentials and HTTPS are provisioned.
 * Added a loopback-only Discord-format backup alert fixture and tested rejected and rate-limited notifications.
@@ -170,6 +171,9 @@
 * Integrated main's subscriber ship fixes into develop and prepared the 0.3.0 release.
 
 ### Fixed
+
+* Allowed the image optimizer to load versioned standalone group icons without allowing query strings on other local images.
+* Connected signed-in member RSVPs on public event pages to the event API instead of reporting success without saving.
 
 * Restore Supabase group creation through a transactional server-only function; apply migration `029_atomic_group_creation.sql` before deploying this API to a Supabase-backed environment.
 * Keep Supabase permission editing compatible with its existing columns and reject unsupported permission changes explicitly.
