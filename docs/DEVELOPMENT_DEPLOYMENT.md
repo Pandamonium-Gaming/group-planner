@@ -6,8 +6,9 @@ The development deployment is **disabled by default** and is separate from
 production and the existing synthetic staging project. The CI job publishes
 `ghcr.io/pandamonium-gaming/group-planner:dev-<commit-sha>` after the checks
 pass, with image metadata identifying it as a development build. It requests a
-deployment only when the repository variable `DEV_DEPLOY_ENABLED` is set to
-`true`. Automated deployment remains disabled.
+deployment when the repository variable `DEV_DEPLOY_ENABLED` is `true`, or for
+a one-off rehearsal when `DEV_DEPLOY_REHEARSAL_SHA` equals the exact commit
+SHA. Automated deployment remains disabled.
 
 The GitHub `Development` environment is restricted to `develop` and has a
 dedicated restricted SSH key and pinned host key configured. The SSH key
@@ -24,14 +25,17 @@ provisioned with separate credentials. On 2026-12-11, the image for
 `group-planner-development` package was deployed manually to those resources
 with a temporary registry login, which was removed afterward. The old package
 is public and remains in place until the replacement has been verified.
+The replacement image for `8d5cf7d2dc612495450da1ab422a706dff9cb1a5` was
+published to the public shared package, pulled anonymously and deployed
+through the restricted key over loopback SSH. The first publication attempt
+was denied by the registry; a retry succeeded, and the cause is unknown.
 The standalone migrations and local and public anonymous session checks passed.
 A synthetic icon was readable through the application while anonymous direct
 bucket access was denied; the fixture was removed. The Discord authorization
 redirect used the expected client and callback. The user reported successful
 interactive sign-in, and an active development session was confirmed without
-inspecting account details. Anonymous access to the new package and the
-GitHub-to-host deployment path remain to be tested before enabling automated
-deployment.
+inspecting account details. The GitHub-to-host deployment path remains to be
+tested before enabling automated deployment.
 The dedicated development HTTPS proxy is running. On 2026-12-10, the origin
 certificate verified and HTTP redirected to HTTPS. A separate disposable
 loopback upstream returned HTTP 200 through both HTTPS paths. On 2026-12-11,
@@ -106,7 +110,11 @@ exercise GitHub image publishing, the deployment job or interactive OAuth.
    and Garage remain on an internal network and publish no host ports.
 8. Rehearse the complete path with disposable data and verify the image,
    migration, private icon access, interactive OAuth and readiness response.
-   Only then set the repository variable `DEV_DEPLOY_ENABLED` to `true`.
+   To test the GitHub-to-host path without enabling automatic deployments,
+   set the repository variable `DEV_DEPLOY_REHEARSAL_SHA` to the current
+   `develop` SHA and rerun that commit's successful CI workflow. Remove the
+   variable after the rehearsal. The server independently rejects stale SHAs.
+   Only after the rehearsal succeeds set `DEV_DEPLOY_ENABLED` to `true`.
 
 The runner serializes deployment requests and rejects stale branch SHAs. The
 server applies database migrations before replacing the application, then
