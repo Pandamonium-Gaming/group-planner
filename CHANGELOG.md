@@ -172,7 +172,7 @@
 
 ### Fixed
 
-* Allowed the image optimizer to load versioned standalone group icons without allowing query strings on other local images.
+* Allowed the image optimizer to load versioned standalone group icons without allowing query strings on other local images, and included its configuration in the runtime image.
 * Connected signed-in member RSVPs on public event pages to the event API instead of reporting success without saving.
 
 * Restore Supabase group creation through a transactional server-only function; apply migration `029_atomic_group_creation.sql` before deploying this API to a Supabase-backed environment.
