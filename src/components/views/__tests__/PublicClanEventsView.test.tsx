@@ -44,12 +44,6 @@ it('sends a signed-in member RSVP and refreshes the public roster', async () => 
       guest_event_rsvps: [],
     }] }),
   } as Response).mockResolvedValueOnce({
-    ok: true, json: async () => ({ events: [{
-      id: 'event-1', event_rsvps: [{
-        user_id: 'member-1', character_id: 'character-1', note: 'Existing private note',
-      }],
-    }] }),
-  } as Response).mockResolvedValueOnce({
     ok: true, json: async () => ({ status: 'waitlisted' }),
   } as Response).mockResolvedValueOnce({
     ok: true, json: async () => ({ events: [] }),
@@ -62,16 +56,14 @@ it('sends a signed-in member RSVP and refreshes the public roster', async () => 
   await act(async () => {
     await expect(card.onRsvp('attending', 'tank')).resolves.toBe('waitlisted');
   });
-  expect(apiFetch).toHaveBeenNthCalledWith(2, '/api/group/events?group_id=group-1&game_slug=aoc',
-    expect.objectContaining({ cache: 'no-store' }));
-  expect(apiFetch).toHaveBeenNthCalledWith(3, '/api/group/events', expect.objectContaining({
+  expect(apiFetch).toHaveBeenNthCalledWith(2, '/api/group/events', expect.objectContaining({
     method: 'POST',
     body: JSON.stringify({
       action: 'set_rsvp', group_id: 'group-1', event_id: 'event-1',
-      status: 'attending', role: 'tank', character_id: 'character-1', note: 'Existing private note',
+      status: 'attending', role: 'tank',
     }),
   }));
-  expect(apiFetch).toHaveBeenCalledTimes(4);
+  expect(apiFetch).toHaveBeenCalledTimes(3);
 });
 
 it('surfaces RSVP authorization failures without reporting success or refreshing', async () => {
@@ -88,19 +80,29 @@ it('surfaces RSVP authorization failures without reporting success or refreshing
   expect(apiFetch).toHaveBeenCalledTimes(2);
 });
 
-it('does not overwrite an existing RSVP when the private note is missing', async () => {
+it('allows withdrawing from an old public event without loading the private event list', async () => {
   mockUser = { id: 'member-1' };
   jest.mocked(apiFetch).mockResolvedValueOnce({
     ok: true,
-    json: async () => ({ events: [{ id: 'event-1', group_id: 'group-1', event_rsvps: [], guest_event_rsvps: [] }] }),
+    json: async () => ({ events: [{
+      id: 'event-1', group_id: 'group-1', starts_at: '2020-01-01T00:00:00Z',
+      event_rsvps: [{ user_id: 'member-1', status: 'attending' }], guest_event_rsvps: [],
+    }] }),
   } as Response).mockResolvedValueOnce({
-    ok: true,
-    json: async () => ({ events: [{ id: 'event-1', event_rsvps: [{ user_id: 'member-1', character_id: null }] }] }),
+    ok: true, json: async () => ({ status: 'declined' }),
+  } as Response).mockResolvedValueOnce({
+    ok: true, json: async () => ({ events: [] }),
   } as Response);
   render(<PublicClanEventsView groupId="group-1" groupName="Guild" groupSlug="guild" />);
   await waitFor(() => expect(EventCard).toHaveBeenCalled());
-  await expect(jest.mocked(EventCard).mock.calls[0][0].onRsvp('attending', null)).rejects.toThrow('Invalid RSVP response');
-  expect(apiFetch).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    await expect(jest.mocked(EventCard).mock.calls[0][0].onRsvp('declined', null)).resolves.toBe('declined');
+  });
+  expect(apiFetch).toHaveBeenNthCalledWith(2, '/api/group/events', expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify({ action: 'set_rsvp', group_id: 'group-1', event_id: 'event-1', status: 'declined', role: null }),
+  }));
+  expect(apiFetch).toHaveBeenCalledTimes(3);
 });
 
 it('uses the event group when responding from the cross-group public list', async () => {
@@ -114,8 +116,6 @@ it('uses the event group when responding from the cross-group public list', asyn
     }] }),
   } as Response);
   jest.mocked(apiFetch).mockResolvedValueOnce({
-    ok: true, json: async () => ({ events: [{ id: 'event-2', event_rsvps: [] }] }),
-  } as Response).mockResolvedValueOnce({
     ok: true, json: async () => ({ status: 'attending' }),
   } as Response);
   try {
@@ -127,7 +127,7 @@ it('uses the event group when responding from the cross-group public list', asyn
     expect(apiFetch).toHaveBeenCalledWith('/api/group/events', expect.objectContaining({
       body: JSON.stringify({
         action: 'set_rsvp', group_id: 'group-2', event_id: 'event-2',
-        status: 'attending', role: null, character_id: null, note: null,
+        status: 'attending', role: null,
       }),
     }));
   } finally {

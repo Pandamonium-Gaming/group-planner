@@ -111,6 +111,35 @@ it('omits guest email from legacy member event rosters', async () => {
     ['id', { ascending: true }],
   ]);
 });
+it('omits unchanged RSVP details on legacy upsert but forwards explicit clears', async () => {
+  process.env.APP_DATA_BACKEND = 'supabase';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
+  const membershipQuery: Record<string, jest.Mock> = {};
+  for (const method of ['eq', 'neq']) membershipQuery[method] = jest.fn(() => membershipQuery as never);
+  membershipQuery.maybeSingle = jest.fn().mockResolvedValue({ data: { id: 'membership', role: 'member' }, error: null });
+  const eventQuery: Record<string, jest.Mock> = {};
+  eventQuery.eq = jest.fn(() => eventQuery as never);
+  eventQuery.maybeSingle = jest.fn().mockResolvedValue({ data: { id: 'event-one', game_slug: 'aoc' }, error: null });
+  const upsert = jest.fn().mockResolvedValue({ error: null });
+  const from = jest.fn((table: string) => {
+    if (table === 'group_members') return { select: jest.fn(() => membershipQuery) };
+    if (table === 'events') return { select: jest.fn(() => eventQuery) };
+    if (table === 'event_rsvps') return { upsert };
+    throw new Error(`Unexpected table in test mock: ${table}`);
+  });
+  jest.mocked(createClient).mockReturnValue({ from } as never);
+  const payload = { action: 'set_rsvp', group_id: 'group-one', event_id: 'event-one', status: 'maybe' };
+  const legacyRequest = { ...request, json: async () => payload } as NextRequest;
+  expect((await POST(legacyRequest)).status).toBe(200);
+  const omitted = upsert.mock.calls[0][0];
+  expect(omitted).not.toHaveProperty('character_id');
+  expect(omitted).not.toHaveProperty('note');
+
+  const clearRequest = { ...request, json: async () => ({ ...payload, character_id: null, note: null }) } as NextRequest;
+  expect((await POST(clearRequest)).status).toBe(200);
+  expect(upsert.mock.calls[1][0]).toMatchObject({ character_id: null, note: null });
+});
 it('rejects unsupported legacy event game filters', async () => {
   process.env.APP_DATA_BACKEND = 'supabase';
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://supabase.example';
