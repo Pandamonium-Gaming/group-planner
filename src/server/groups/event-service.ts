@@ -198,7 +198,8 @@ export async function mutateStandaloneEvent(userId: string, input: unknown) {
       const previous = await tx.event_rsvps.findUnique({ where: { event_id_user_id: { event_id: eventId, user_id: target } } });
       const queuedAt = previous?.status === 'waitlisted' && previous.role === role ? previous.waitlisted_at ?? new Date() : new Date();
       const status = body.status === 'attending' ? previous?.status === 'attending' && previous.role === role ? 'attending' : 'waitlisted' : body.status as 'maybe' | 'declined';
-      const data = { status, role, character_id: characterId, note: body.note === undefined ? null : text(body.note, 2000),
+      const data = { status, role, ...(body.character_id === undefined ? {} : { character_id: characterId }),
+        ...(body.note === undefined ? {} : { note: text(body.note, 2000) }),
         responded_at: new Date(), waitlisted_at: status === 'waitlisted' ? queuedAt : null } satisfies Prisma.event_rsvpsUncheckedUpdateInput;
       await tx.event_rsvps.upsert({ where: { event_id_user_id: { event_id: eventId, user_id: target } },
         create: { ...data, event_id: eventId, user_id: target }, update: data });

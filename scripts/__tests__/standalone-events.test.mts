@@ -89,6 +89,9 @@ test('standalone events and shared member/guest waitlists are authorized, atomic
       await create({}, 'trial');
       await denied(readStandaloneEvents(users.trial, groupId, 'wowforever'));
       await denied(rsvp('trial', event.id));
+      await db.group_permission_overrides.update({ where: { group_id_role: { group_id: groupId, role: 'trial' } }, data: { events_rsvp: true } });
+      await denied(readStandaloneEvents(users.trial, groupId, 'wowforever'));
+      await rsvp('trial', event.id, 'maybe');
       await db.group_permission_overrides.update({ where: { group_id_role: { group_id: groupId, role: 'trial' } }, data: { events_read: true, events_rsvp: true } });
       await rsvp('trial', event.id, 'attending', null, { target_user_id: users.member });
       await db.group_permission_overrides.create({ data: { group_id: groupId, role: 'officer', events_manage_rsvps: false, events_edit_any: true } });
@@ -114,6 +117,19 @@ test('standalone events and shared member/guest waitlists are authorized, atomic
       const row = view.events.find(row => row.id === event.id);
       assert.equal(row?.event_rsvps[0].character?.wow_main_spec, 'Protection');
       assert.equal(view.current_user_id, users.member);
+      await rsvp('member', event.id, 'maybe');
+      const preserved = await db.event_rsvps.findUniqueOrThrow({ where: { event_id_user_id: { event_id: event.id, user_id: users.member } } });
+      assert.equal(preserved.character_id, own.id);
+      assert.equal(preserved.note, 'Private roster note');
+      await db.events.update({ where: { id: event.id }, data: { starts_at: new Date('2020-01-01T00:00:00Z') } });
+      await rsvp('member', event.id, 'declined');
+      const oldEvent = await db.event_rsvps.findUniqueOrThrow({ where: { event_id_user_id: { event_id: event.id, user_id: users.member } } });
+      assert.equal(oldEvent.note, 'Private roster note');
+      assert.equal(oldEvent.character_id, own.id);
+      await rsvp('member', event.id, 'declined', null, { character_id: null, note: null });
+      const cleared = await db.event_rsvps.findUniqueOrThrow({ where: { event_id_user_id: { event_id: event.id, user_id: users.member } } });
+      assert.equal(cleared.character_id, null);
+      assert.equal(cleared.note, null);
     });
 
     await t.test('concurrent last-slot requests produce one attendee and one stable waitlist entry', async () => {

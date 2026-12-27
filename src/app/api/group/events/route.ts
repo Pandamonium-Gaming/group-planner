@@ -380,8 +380,8 @@ export async function POST(request: NextRequest) {
             user_id: rsvpUserId,
             status: payload.status,
             role: payload.role || null,
-            character_id: payload.character_id || null,
-            note: payload.note || null,
+            ...(payload.character_id === undefined ? {} : { character_id: payload.character_id || null }),
+            ...(payload.note === undefined ? {} : { note: payload.note || null }),
             responded_at: new Date().toISOString(),
           },
           { onConflict: 'event_id,user_id' }

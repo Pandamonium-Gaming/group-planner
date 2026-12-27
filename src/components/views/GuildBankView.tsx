@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { Warehouse, Coins, Package, Search, TrendingUp, TrendingDown, Clock, Plus } from 'lucide-react';
 import { 
   GuildBank, 
@@ -47,6 +47,7 @@ export function GuildBankView({
   const [activeTab, setActiveTab] = useState<'inventory' | 'transactions'>('inventory');
   const [showDepositForm, setShowDepositForm] = useState(false);
   const [showWithdrawForm, setShowWithdrawForm] = useState(false);
+  const [withdrawResource, setWithdrawResource] = useState<ResourceCatalog | null>(null);
 
   // Filter inventory
   const filteredInventory = inventory.filter(item => {
@@ -145,7 +146,10 @@ export function GuildBankView({
             )}
             {(onWithdraw || onWithdrawGold) && (
               <button
-                onClick={() => setShowWithdrawForm(true)}
+                onClick={() => {
+                  setWithdrawResource(null);
+                  setShowWithdrawForm(true);
+                }}
                 className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-red-500 hover:bg-red-600 text-white rounded-lg text-sm font-medium transition-colors"
               >
                 <TrendingDown className="w-4 h-4" />
@@ -255,6 +259,20 @@ export function GuildBankView({
                                 {item.reserved_quantity} {t('bank.reserved')}
                               </div>
                             )}
+                            {onWithdraw && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setWithdrawResource(item.resource);
+                                  setShowWithdrawForm(true);
+                                }}
+                                disabled={getInventoryQuantity(item.resource_id) <= 0}
+                                aria-label={`${t('bank.withdraw')}: ${item.resource.name}`}
+                                className="mt-2 text-sm text-red-400 hover:text-red-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                {t('bank.withdraw')}
+                              </button>
+                            )}
                           </div>
                         );
                       })}
@@ -327,10 +345,14 @@ export function GuildBankView({
     />
     <BankTransactionForm
       isOpen={showWithdrawForm}
-      onClose={() => setShowWithdrawForm(false)}
+      onClose={() => {
+        setShowWithdrawForm(false);
+        setWithdrawResource(null);
+      }}
       onSubmit={handleWithdraw}
       transactionType="withdraw"
       resourceCatalog={onWithdraw ? resourceCatalog : []}
+      initialResource={withdrawResource}
       inventoryQuantity={getInventoryQuantity}
       onGoldSubmit={onWithdrawGold}
       goldBalance={bank.gold_balance}

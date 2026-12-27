@@ -10,7 +10,7 @@ jest.mock('@/lib/authStack', () => ({ getClientAuthStack: () => 'v2' }));
 jest.mock('@/hooks/usePermissions', () => ({ usePermissions: () => ({
   loading: false, hasPermission: (key: string) => mockPermissions.includes(key),
 }) }));
-jest.mock('@/components/forms/AnonymousGuestForm', () => ({ AnonymousGuestForm: () => null }));
+jest.mock('@/components/forms/AnonymousGuestForm', () => ({ AnonymousGuestForm: () => <div>Guest signup</div> }));
 jest.mock('@/components/ui/ConfirmDialog', () => ({ ConfirmDialog: () => null }));
 const mockToast = jest.fn();
 let mockPermissions: string[] = [];
@@ -61,6 +61,33 @@ it('allows a full event signup to join the server waitlist and reports its actua
   fireEvent.click(join);
   await waitFor(() => expect(mockToast).toHaveBeenCalledWith('success', 'eventWaitlist.joined'));
   expect(props.onRsvp).toHaveBeenCalledWith('attending', null, undefined, undefined);
+});
+
+it('keeps guest signup available but hides member controls from anonymous public visitors', () => {
+  render(<EventCard {...props} userId="" isPublicView event={withEventRoster({ ...event, is_public: true })} />);
+  expand();
+  expect(screen.getByText('Guest signup')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Attending' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Maybe' })).not.toBeInTheDocument();
+});
+
+it('offers guests and signed-in users separate signups without public admin controls', async () => {
+  mockPermissions = ['events_manage_rsvps'];
+  render(<EventCard {...props} isPublicView event={withEventRoster({ ...event, is_public: true })} />);
+  expand();
+  expect(screen.getByText('Guest signup')).toBeInTheDocument();
+  expect(screen.queryByText('Respond on behalf of member')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Attending' }));
+  await waitFor(() => expect(props.onRsvp).toHaveBeenCalledWith('attending', null, undefined, undefined));
+});
+
+it('reports a rejected public RSVP as an error rather than success', async () => {
+  props.onRsvp.mockRejectedValue(new Error('Forbidden'));
+  render(<EventCard {...props} isPublicView event={withEventRoster({ ...event, is_public: true })} />);
+  expand();
+  fireEvent.click(screen.getByRole('button', { name: 'Attending' }));
+  await waitFor(() => expect(mockToast).toHaveBeenCalledWith('error', 'Forbidden'));
+  expect(mockToast).not.toHaveBeenCalledWith('success', expect.anything());
 });
 
 it('allows a WoW healer signup when the event and healer role are full', async () => {
