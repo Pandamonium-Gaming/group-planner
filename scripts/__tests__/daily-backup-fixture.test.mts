@@ -1,10 +1,57 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { backupCommand } from '../verified-backup.mts';
+
+test('fixture upload reports only a sanitized wrong-password diagnostic', () => {
+  for (const stream of ['stdout', 'stderr']) {
+    for (const diagnostic of ['wrong password', 'no key found']) {
+      const script = `process.${stream}.write(${JSON.stringify(`synthetic-secret ${diagnostic} private-output`)}); process.exit(1)`;
+      assert.throws(() => backupCommand(process.execPath, ['-e', script], process.env, 'Restic fixture upload'), error => {
+        assert.equal(String(error), 'Error: Restic fixture upload failed (exit 1; wrong password or no key found)');
+        return true;
+      });
+      assert.throws(() => backupCommand(process.execPath, ['-e', script], process.env, 'Restic backup upload'), error => {
+        assert.equal(String(error), 'Error: Restic backup upload failed (exit 1)');
+        return true;
+      });
+    }
+  }
+  assert.throws(() => backupCommand(process.execPath,
+    ['-e', "process.stderr.write('synthetic-secret private-output'); process.exit(2)"],
+    process.env, 'Restic fixture upload'), error => {
+    assert.equal(String(error), 'Error: Restic fixture upload failed (exit 2)');
+    return true;
+  });
+});
+
+test('fixture upload recognizes a real local Restic wrong-password failure', {
+  skip: !process.env.GP_TEST_RESTIC_BINARY,
+}, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'restic-password-fixture-'));
+  const binary = process.env.GP_TEST_RESTIC_BINARY!;
+  const env = {
+    PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT, TEMP: process.env.TEMP, TMP: process.env.TMP,
+    NODE_ENV: 'test' as const, RESTIC_REPOSITORY: join(directory, 'repository'), RESTIC_PASSWORD: 'synthetic-correct',
+  };
+  try {
+    await writeFile(join(directory, 'fixture.txt'), 'synthetic fixture');
+    const init = spawnSync(binary, ['--no-cache', 'init'], { env, encoding: 'utf8', windowsHide: true });
+    if (init.error) throw init.error;
+    assert.equal(init.status, 0, init.stderr);
+    assert.throws(() => backupCommand(binary, ['--no-cache', 'backup', join(directory, 'fixture.txt')],
+      { ...env, RESTIC_PASSWORD: 'synthetic-wrong' }, 'Restic fixture upload'), error => {
+      assert.match(String(error), /^Error: Restic fixture upload failed \(exit \d+; wrong password or no key found\)$/);
+      return true;
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('daily backup refuses non-fixture destinations and overlapping runs without publishing success', async () => {
   const root = join(tmpdir(), `group-planner-recovery-${randomUUID().replaceAll('-', '')}`);

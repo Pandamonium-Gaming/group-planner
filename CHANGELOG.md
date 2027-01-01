@@ -185,6 +185,7 @@
 
 ### Fixed
 
+* Preserved quoted list-valued database and role settings during isolated recovery and restored the sanitized wrong-password diagnostic for the backup fixture.
 * Preserved Request headers in the API client unless explicitly overridden.
 * Honoured legacy Star Citizen game and ship-permission slugs during standalone ship and subscriber operations and maintenance.
 * Bound the production-like validation database to loopback instead of all interfaces.
