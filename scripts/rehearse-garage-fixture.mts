@@ -39,6 +39,11 @@ try {
     const saved = await putStandaloneGroupIcon(userId, groupId, bytes, 'image/png');
     const version = new URL(saved.url, 'http://localhost').searchParams.get('v');
     if (!version) throw new Error('Fixture icon version is missing');
+    const secondGroupId = randomUUID();
+    await prisma.groups.create({ data: { id: secondGroupId, name: 'Second recovery fixture',
+      slug: `recovery-${secondGroupId}`, created_by: userId } });
+    await prisma.group_members.create({ data: { group_id: secondGroupId, user_id: userId, role: 'admin', is_creator: true } });
+    await putStandaloneGroupIcon(userId, secondGroupId, bytes, 'image/png');
     await writeFile(fixturePath, JSON.stringify({
       userId, groupId, authId, sessionToken, version, manifest: await readTableManifest(pg),
     }), { flag: 'wx', mode: 0o600 });
