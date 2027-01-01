@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Group Planner backup freshness hourly
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=group-planner-backup-monitor.service
+
+[Install]
+WantedBy=timers.target

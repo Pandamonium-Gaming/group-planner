@@ -5,6 +5,7 @@ import { getRoleHierarchy, type GroupRole } from '@/lib/permissions';
 import { getWowForeverFaction, isValidWowForeverSelection, resetChangedWowProfessionRanks } from '@/games/wowforever/config';
 import { isValidWowSkills } from '@/games/wowforever/config/skills';
 import { PROFESSION_BY_ID } from '@/lib/professions';
+import { isStarCitizenSlug } from '@/lib/games';
 import { groupLock, MemberRequestError, memberId, memberObject } from './member-request';
 import { subscriberFields, subscriberTier, syncStandaloneSubscriberShips } from './subscriber-service';
 import { requireShipMutationAccess } from './ship-service';
@@ -210,10 +211,11 @@ export async function mutateStandaloneMember(userId: string, body: unknown) {
     };
     const checkGame = async (gameSlug: string) => {
       const configured = await tx.group_games.findMany({ where: { group_id: groupId }, select: { game_slug: true, archived: true } });
-      if (configured.length && !configured.some(row => row.game_slug === gameSlug)) {
+      const matches = (slug: string) => slug === gameSlug || (gameSlug === 'starcitizen' && isStarCitizenSlug(slug));
+      if (configured.length && !configured.some(row => matches(row.game_slug))) {
         throw new MemberRequestError(409, 'This game is no longer enabled for the group', 'game_not_enabled');
       }
-      if (configured.length && !configured.some(row => row.game_slug === gameSlug && !row.archived)) {
+      if (configured.length && !configured.some(row => matches(row.game_slug) && !row.archived)) {
         throw new MemberRequestError(409, 'Game is disabled or archived');
       }
     };

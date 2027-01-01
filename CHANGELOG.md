@@ -4,13 +4,24 @@
 
 ### Added
 
+* Prepared a disabled manual backup-secret provisioning workflow and installed its restricted SSH receiver and dedicated key. Production approval and branch protections are configured; real secret delivery remains untested.
+* Added an operator cutover checklist for freeze, destination, recovery, OAuth, alert and rollback assertions. It does not independently verify them or authorize a cutover.
+* Verified the production Next.js build and repository lint with no production credentials or database connection.
+* Repeated the standalone application acceptance suite against disposable PostgreSQL 17: 140 tests passed across migrations, authentication sessions, permissions, events, inventory, transfers and administration.
+* Added opt-in replay of reviewed database ownership, ACL entries and database/role settings during isolated logical recovery. Non-owner ACL grantors require a separate procedure; all database-specific settings are checked for unexpected entries.
+* Recorded the source database owner, database ACL and database-specific role settings in new logical backup manifests for reviewed opt-in replay.
+* Added guarded logical PostgreSQL recovery into a fresh, isolated local cluster, including global roles and explicit refusal of a non-pristine destination. Database ownership, database-level settings and role passwords require separate review.
+* Added a guarded Linux PostgreSQL and Garage backup runner for a dedicated R2 Restic repository, with verified marker and isolated icon recovery, pair-aware retention commands, opt-in Discord alerts and inactive systemd scheduling templates. Production configuration and destination-specific validation remain outstanding.
+* Extended the disposable daily backup rehearsal to publish and verify an encrypted repository marker, recover its exact snapshot without the local marker, and reject unsafe recovery attempts. Bounded icon reads reject objects over 5 MiB.
+* Rehearsed separate backup data and marker snapshots across a 30-day pruning boundary, exposing an orphaned-marker failure in a naive time-window policy.
+* Added fixture-only, pair-aware 30-day retention planning and pruning that preserves referenced data and the newest marker, with post-prune recovery; it does not configure a production policy.
 * Added direct withdrawal of an available resource from its guild-bank inventory card.
 * Added a pinned development HTTPS proxy configuration for the isolated standalone deployment.
 * Added commit-tagged standalone development images and an opt-in, restricted SSH deployment path. Deployment remains disabled until its isolated server configuration, credentials and HTTPS are provisioned.
 * Added a loopback-only Discord-format backup alert fixture and tested rejected and rate-limited notifications.
 * Exercised shared daily backup logic directly against the R2 test bucket, including wrong-password rejection, off-site marker recovery and isolated PostgreSQL and Garage restore; tested a separate synthetic 30-day Restic retention window.
 * Added an opt-in synthetic R2 backup and isolated recovery leg, including a tagged marker/data retention-and-prune rehearsal, a 64 MiB transfer measurement and wrong-password marker-publication failure injection; the daily runner remains local-only.
-* Added a local-only backup freshness monitor that alerts a loopback test sink when the last verified snapshot is missing, invalid or stale.
+* Added backup freshness monitoring for a missing, invalid or stale verified snapshot, initially tested with a loopback alert sink.
 * Added a disposable daily backup runner that exports PostgreSQL and icons, verifies a Restic upload and restored files, and publishes only the last verified snapshot.
 * Added an optional disposable Restic-to-Garage backup and isolated recovery rehearsal, including read-only restore, snapshot history and corrupted-pack detection; a separate synthetic Cloudflare R2 smoke test verified backup and exact-snapshot restore, but production key recovery remains untested.
 * Added a synthetic-only authenticated-encryption and private S3 upload/download rehearsal for online backups, with isolated recovery and tamper checks.
@@ -126,6 +137,8 @@
 
 ### Changed
 
+* Streamed fixture backup file checksums and icon archive writes to avoid retaining the complete database dump or all icons in memory during export.
+* Streamed fixture icon archive reads during restore, validating all entries before storage requests and retaining one bounded record at a time.
 * Allow a SHA-specific development deployment rehearsal without enabling automatic deployment.
 * Publish development images in the shared `group-planner` package with `dev-<commit-sha>` tags and development-specific image metadata.
 * Retained uploaded group-icon versions, including when a database update has an uncertain outcome, so in-progress backups can recover snapshot references.
@@ -172,6 +185,11 @@
 
 ### Fixed
 
+* Preserved quoted list-valued database and role settings during isolated recovery and restored the sanitized wrong-password diagnostic for the backup fixture.
+* Preserved Request headers in the API client unless explicitly overridden.
+* Honoured legacy Star Citizen game and ship-permission slugs during standalone ship and subscriber operations and maintenance.
+* Bound the production-like validation database to loopback instead of all interfaces.
+* Prevented isolated database recovery from granting default public database access before its source privileges are reviewed.
 * Allowed the image optimizer to load versioned standalone group icons without allowing query strings on other local images, and included its configuration in the runtime image.
 * Connected signed-in member RSVPs on public event pages to the event API without requiring roster-read permission or clearing existing character and note details.
 

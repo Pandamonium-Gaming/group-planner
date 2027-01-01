@@ -1,14 +1,14 @@
-import { spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { lstat, mkdtemp, open, readFile, realpath, rename, rm, unlink } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, open, readFile, realpath, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { readBackupManifest, verifyBackupFiles } from './backup-manifest.mts';
+import { planExpiredBackupPairs, type VerifiedBackupMarker } from './backup-retention-plan.mts';
+import { backupCommand as command, resticSnapshotPath as snapshotPath, runLocalVerifiedBackup } from './verified-backup.mts';
 
-export async function runDailyBackupFixture(
-  root: string, binary: string, resticEnv: NodeJS.ProcessEnv,
-  markerName: 'daily-last-success.json' | 'r2-daily-last-success.json',
-) {
+type MarkerName = 'daily-last-success.json' | 'r2-daily-last-success.json';
+
+async function assertDailyFixture(root: string, resticEnv: NodeJS.ProcessEnv, markerName: MarkerName) {
   const database = new URL(process.env.APP_DATABASE_URL ?? 'http://invalid');
   const endpoint = new URL(process.env.S3_ENDPOINT ?? 'http://invalid');
   const repositoryValue = resticEnv.RESTIC_REPOSITORY;
@@ -44,98 +44,199 @@ export async function runDailyBackupFixture(
     || (!local && !remote)) {
     throw new Error('Daily backup core requires a disposable local source and fixture repository');
   }
+}
 
-  function command(program: string, args: string[], env: NodeJS.ProcessEnv, label: string) {
-    const result = spawnSync(program, args, { env, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
-    if (result.error) throw new Error(`${label} failed`, { cause: result.error });
-    if (result.status !== 0) {
-      const wrongPassword = label === 'Restic fixture upload'
-        && /wrong password|no key found/i.test(`${result.stdout}\n${result.stderr}`);
-      throw new Error(`${label} failed (exit ${result.status}${wrongPassword ? '; wrong password or no key found' : ''})`);
-    }
-    return result.stdout;
+function markerSnapshot(snapshot: unknown) {
+  if (typeof snapshot !== 'object' || snapshot === null
+    || !('id' in snapshot) || typeof snapshot.id !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot.id)
+    || !('time' in snapshot) || typeof snapshot.time !== 'string' || !Number.isFinite(Date.parse(snapshot.time))
+    || !('paths' in snapshot) || !Array.isArray(snapshot.paths) || snapshot.paths.length !== 1
+    || typeof snapshot.paths[0] !== 'string') {
+    throw new Error('Invalid fixture recovery marker snapshot');
   }
-
-  function readiness(directory: string) {
-    command(process.execPath, [resolve('scripts', 'check-backup-readiness.mts')], {
-      ...process.env, BACKUP_DIRECTORY: directory, BACKUP_CAPACITY_PATH: root,
-      BACKUP_MAX_AGE_SECONDS: '3600', BACKUP_MIN_FREE_BYTES: '1',
-    }, 'Fixture backup integrity check');
+  const path = snapshotPath(snapshot.paths[0]);
+  if (!path.startsWith('/') || path.split('/').includes('..') || /[\0\r\n]/.test(path)) {
+    throw new Error('Invalid fixture recovery marker path');
   }
+  return { id: snapshot.id, time: snapshot.time, path };
+}
 
-  async function hashFile(path: string) {
-    const hash = createHash('sha256');
-    for await (const chunk of createReadStream(path)) hash.update(chunk);
-    return hash.digest('hex');
+async function readFixtureMarker(markerTarget: string) {
+  const markerPath = join(markerTarget, 'verified.json');
+  const markerInfo = await lstat(markerPath);
+  if (!markerInfo.isFile() || markerInfo.isSymbolicLink() || markerInfo.size > 16 * 1024) {
+    throw new Error('Invalid fixture recovery marker');
   }
+  const marker = JSON.parse(await readFile(markerPath, 'utf8')) as {
+    format?: unknown; snapshotId?: unknown; snapshotPath?: unknown; capturedAt?: unknown; verifiedAt?: unknown;
+  };
+  if (marker.format !== 1 || typeof marker.snapshotId !== 'string' || !/^[a-f0-9]{8,64}$/.test(marker.snapshotId)
+    || typeof marker.snapshotPath !== 'string' || !marker.snapshotPath.startsWith('/')
+    || marker.snapshotPath.split('/').includes('..') || /[\0\r\n]/.test(marker.snapshotPath)
+    || typeof marker.capturedAt !== 'string' || typeof marker.verifiedAt !== 'string'
+    || !Number.isFinite(Date.parse(marker.capturedAt)) || !Number.isFinite(Date.parse(marker.verifiedAt))
+    || Date.parse(marker.capturedAt) > Date.parse(marker.verifiedAt) || Date.parse(marker.verifiedAt) > Date.now()) {
+    throw new Error('Invalid fixture recovery marker');
+  }
+  return { snapshotId: marker.snapshotId, snapshotPath: marker.snapshotPath,
+    capturedAt: marker.capturedAt, verifiedAt: marker.verifiedAt };
+}
 
+export async function runDailyBackupFixture(
+  root: string, binary: string, resticEnv: NodeJS.ProcessEnv, markerName: MarkerName,
+  rejectMarkerForTest = false,
+) {
+  await assertDailyFixture(root, resticEnv, markerName);
+  const { APP_DATABASE_URL, S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY } = process.env;
+  if (!APP_DATABASE_URL || !S3_ENDPOINT || !S3_ACCESS_KEY || !S3_SECRET_KEY) {
+    throw new Error('Disposable backup source settings are required');
+  }
+  const success = await runLocalVerifiedBackup({
+    root, binary, resticEnv, markerName, fixture: true,
+    markerEnv: rejectMarkerForTest ? { ...resticEnv, RESTIC_PASSWORD: randomBytes(32).toString('hex') } : resticEnv,
+    databaseUrl: APP_DATABASE_URL, storageEndpoint: S3_ENDPOINT, storageAccessKey: S3_ACCESS_KEY,
+    storageSecretKey: S3_SECRET_KEY, minFreeBytes: '1',
+  });
+  console.log(`Disposable daily backup verified: snapshot ${success.snapshotId}.`);
+}
+
+export async function recoverDailyBackupFixture(root: string, binary: string, resticEnv: NodeJS.ProcessEnv) {
+  await assertDailyFixture(root, resticEnv, 'daily-last-success.json');
+  await recoverVerifiedBackup(root, binary, resticEnv);
+}
+
+export async function recoverVerifiedBackup(root: string, binary: string, resticEnv: NodeJS.ProcessEnv) {
   const lockPath = join(root, 'daily-run.lock');
   const lock = await open(lockPath, 'wx', 0o600);
   try {
-    const successPath = join(root, markerName);
-    try {
-      const existing = await lstat(successPath);
-      if (!existing.isFile() || existing.isSymbolicLink()) throw new Error('Daily success marker must be a regular file');
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    await recoverDailyFixtureLocked(root, binary, resticEnv);
+  } finally {
+    await lock.close();
+    await unlink(lockPath);
+  }
+}
+
+async function recoverDailyFixtureLocked(root: string, binary: string, resticEnv: NodeJS.ProcessEnv) {
+  const output = command(binary, ['--no-cache', 'snapshots', '--json', '--tag', 'gp-verified-marker'],
+    resticEnv, 'Restic fixture marker listing');
+  const snapshots: unknown = JSON.parse(output);
+  if (!Array.isArray(snapshots) || snapshots.length === 0) throw new Error('No fixture recovery marker is available');
+  const candidates = snapshots.map(markerSnapshot).sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
+  if (candidates.length > 1 && Date.parse(candidates[0].time) === Date.parse(candidates[1].time)) {
+    throw new Error('Fixture recovery marker order is ambiguous');
+  }
+  const markerTarget = join(root, 'daily-recovered-marker');
+  const dataTarget = join(root, 'daily-recovered');
+  await mkdir(dataTarget);
+  await mkdir(markerTarget);
+  const selected = candidates[0];
+  command(binary, ['--no-cache', 'restore', `${selected.id}:${selected.path}`, '--target', markerTarget, '--verify'],
+    resticEnv, 'Restic fixture marker recovery');
+  const marker = await readFixtureMarker(markerTarget);
+  command(binary, ['--no-cache', 'restore', `${marker.snapshotId}:${marker.snapshotPath}`, '--target', dataTarget, '--verify'],
+    resticEnv, 'Restic fixture data recovery');
+  const { manifest } = await readBackupManifest(dataTarget);
+  if (manifest.format !== 2 || manifest.capturedAt !== marker.capturedAt) {
+    throw new Error('Fixture recovery marker does not match the backup manifest');
+  }
+  await verifyBackupFiles(dataTarget, manifest);
+  console.log(`Recovered verified snapshot ${marker.snapshotId}.`);
+}
+
+export async function planDailyBackupRetentionFixture(root: string, binary: string, resticEnv: NodeJS.ProcessEnv) {
+  await assertDailyFixture(root, resticEnv, 'daily-last-success.json');
+  return planVerifiedBackupRetention(root, binary, resticEnv);
+}
+
+export async function planVerifiedBackupRetention(root: string, binary: string, resticEnv: NodeJS.ProcessEnv) {
+  const lockPath = join(root, 'daily-run.lock');
+  const lock = await open(lockPath, 'wx', 0o600);
+  try {
+    return await planDailyBackupRetentionLocked(root, binary, resticEnv);
+  } finally {
+    await lock.close();
+    await unlink(lockPath);
+  }
+}
+
+async function planDailyBackupRetentionLocked(root: string, binary: string, resticEnv: NodeJS.ProcessEnv) {
+  const output = command(binary, ['--no-cache', 'snapshots', '--json'], resticEnv, 'Restic fixture snapshot listing');
+  const snapshots: unknown = JSON.parse(output);
+  if (!Array.isArray(snapshots)) throw new Error('Invalid fixture snapshot inventory');
+  const ids: string[] = [];
+  const candidates: ReturnType<typeof markerSnapshot>[] = [];
+  for (const value of snapshots) {
+    const snapshot: unknown = value;
+    if (typeof snapshot !== 'object' || snapshot === null || !('id' in snapshot)
+      || typeof snapshot.id !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot.id)) {
+      throw new Error('Invalid fixture snapshot inventory');
     }
-    const stage = await mkdtemp(join(root, 'daily-stage-'));
-    let success: { format: 1; snapshotId: string; snapshotPath: string; capturedAt: string; verifiedAt: string };
-    try {
-      const source = join(stage, 'snapshot');
-      const restored = join(stage, 'restored');
-      command(process.execPath, ['--import', 'tsx', resolve('scripts', 'rehearse-online-garage-fixture.mts'), 'export'], {
-        ...process.env, GP_ONLINE_BACKUP_DIRECTORY: source,
-      }, 'Disposable PostgreSQL and icon export');
-      readiness(source);
-      const output = command(binary, ['--no-cache', 'backup', '--json', source], resticEnv, 'Restic fixture upload');
-      const summaries = output.trim().split(/\r?\n/).map(line => JSON.parse(line) as {
-        message_type?: string; snapshot_id?: string;
-      }).filter(line => line.message_type === 'summary');
-      const snapshotId = summaries[0]?.snapshot_id;
-      if (summaries.length !== 1 || typeof snapshotId !== 'string' || !/^[a-f0-9]{8,64}$/.test(snapshotId)) {
-        throw new Error('Restic fixture upload did not report a snapshot ID');
-      }
-      command(binary, ['--no-cache', 'check', '--read-data'], resticEnv, 'Restic fixture repository verification');
-      const snapshotPath = process.platform === 'win32'
-        ? `/${source.replace(':', '').replaceAll('\\', '/')}`
-        : source;
-      command(binary, ['--no-cache', 'restore', `${snapshotId}:${snapshotPath}`, '--target', restored, '--verify'],
-        resticEnv, 'Restic fixture restore verification');
-      readiness(restored);
-      for (const name of ['globals.sql', 'database.dump', 'icons.json', 'manifest.json']) {
-        if (await hashFile(join(source, name)) !== await hashFile(join(restored, name))) {
-          throw new Error(`Restic restored fixture differs: ${name}`);
-        }
-      }
-      const manifest = JSON.parse(await readFile(join(source, 'manifest.json'), 'utf8')) as {
-        capturedAt?: unknown; completedAt?: unknown;
-      };
-      if (typeof manifest.capturedAt !== 'string' || typeof manifest.completedAt !== 'string'
-        || !Number.isFinite(Date.parse(manifest.capturedAt)) || !Number.isFinite(Date.parse(manifest.completedAt))
-        || Date.parse(manifest.capturedAt) > Date.parse(manifest.completedAt)) {
-        throw new Error('Fixture backup snapshot time is invalid');
-      }
-      success = { format: 1, snapshotId, snapshotPath, capturedAt: manifest.capturedAt, verifiedAt: new Date().toISOString() };
-    } finally {
-      await rm(stage, { recursive: true, force: true });
+    const tags = 'tags' in snapshot ? snapshot.tags : undefined;
+    if (tags != null && (!Array.isArray(tags) || tags.some((tag: unknown) => typeof tag !== 'string'))) {
+      throw new Error('Invalid fixture snapshot inventory');
     }
-    const temporary = join(root, `.daily-success-${randomUUID()}.tmp`);
-    let written = false;
-    try {
-      const file = await open(temporary, 'wx', 0o600);
-      written = true;
-      try {
-        await file.writeFile(JSON.stringify(success));
-      } finally {
-        await file.close();
-      }
-      await rename(temporary, successPath);
-      written = false;
-    } finally {
-      if (written) await unlink(temporary);
+    ids.push(snapshot.id);
+    if (Array.isArray(tags) && tags.includes('gp-verified-marker')) {
+      candidates.push(markerSnapshot(snapshot));
     }
-    console.log(`Disposable daily backup verified: snapshot ${success.snapshotId}.`);
+  }
+  const stage = await mkdtemp(join(root, 'retention-plan-'));
+  try {
+    const markers: VerifiedBackupMarker[] = [];
+    for (const [index, candidate] of candidates.entries()) {
+      const markerTarget = join(stage, `marker-${index}`);
+      const dataTarget = join(stage, `data-${index}`);
+      command(binary, ['--no-cache', 'restore', `${candidate.id}:${candidate.path}`, '--target', markerTarget,
+        '--verify'], resticEnv, 'Restic fixture retention marker verification');
+      const marker = await readFixtureMarker(markerTarget);
+      command(binary, ['--no-cache', 'restore', `${marker.snapshotId}:${marker.snapshotPath}`, '--target', dataTarget,
+        '--verify'], resticEnv, 'Restic fixture retention data verification');
+      const { manifest } = await readBackupManifest(dataTarget);
+      if (manifest.format !== 2 || manifest.capturedAt !== marker.capturedAt) {
+        throw new Error('Fixture retention marker does not match the backup manifest');
+      }
+      await verifyBackupFiles(dataTarget, manifest);
+      markers.push({ markerSnapshotId: candidate.id, dataSnapshotId: marker.snapshotId,
+        capturedAt: marker.capturedAt, verifiedAt: marker.verifiedAt, publishedAt: candidate.time });
+      await rm(markerTarget, { recursive: true, force: true });
+      await rm(dataTarget, { recursive: true, force: true });
+    }
+    return planExpiredBackupPairs(markers, ids, Date.now());
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+}
+
+export async function pruneDailyBackupRetentionFixture(
+  root: string, binary: string, resticEnv: NodeJS.ProcessEnv, rejectDataRemovalForTest = false,
+) {
+  await assertDailyFixture(root, resticEnv, 'daily-last-success.json');
+  return pruneVerifiedBackupRetention(root, binary, resticEnv, rejectDataRemovalForTest);
+}
+
+export async function pruneVerifiedBackupRetention(
+  root: string, binary: string, resticEnv: NodeJS.ProcessEnv, rejectDataRemovalForTest = false,
+) {
+  const lockPath = join(root, 'daily-run.lock');
+  const lock = await open(lockPath, 'wx', 0o600);
+  try {
+    const plan = await planDailyBackupRetentionLocked(root, binary, resticEnv);
+    if (plan.markerSnapshotIds.length) {
+      command(binary, ['--no-cache', 'forget', ...plan.markerSnapshotIds], resticEnv,
+        'Restic fixture retention marker removal');
+    }
+    if (plan.dataSnapshotIds.length) {
+      const dataEnv = rejectDataRemovalForTest
+        ? { ...resticEnv, RESTIC_PASSWORD: randomBytes(32).toString('hex') }
+        : resticEnv;
+      command(binary, ['--no-cache', 'forget', ...plan.dataSnapshotIds], dataEnv,
+        'Restic fixture retention data removal');
+    }
+    if (plan.markerSnapshotIds.length || plan.dataSnapshotIds.length) {
+      command(binary, ['--no-cache', 'prune'], resticEnv, 'Restic fixture retention prune');
+      command(binary, ['--no-cache', 'check', '--read-data'], resticEnv, 'Restic fixture post-prune verification');
+    }
+    return plan;
   } finally {
     await lock.close();
     await unlink(lockPath);

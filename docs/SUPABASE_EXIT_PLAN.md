@@ -521,7 +521,9 @@ Rollback:
 Profile guidance:
 
 * Use `docker-compose.stack.yml` for migration rehearsal and parity checks.
-* Use `docker-compose.prod.stack.yml` only when you want the production app override layered onto the local Postgres stack.
+* Use `docker-compose.prod.stack.yml` only for disposable local validation of
+  the production app override. Its database uses a published sample password;
+  it is not a production deployment configuration.
 
 ### PR-06C: Data migration + naming compatibility layer
 
@@ -809,6 +811,25 @@ Old and uncertain uploads currently accumulate without automatic cleanup, so
 capacity must be monitored. Garage's metadata snapshot alone is not a complete
 object-data backup.
 
+On 2026-12-27, the disposable exporter was changed to checksum backup files
+as streams and write icon records one at a time, retaining the existing archive
+format. A 128 MiB synthetic dump checksum test used less than 80 MiB of
+additional peak process memory. Each icon stream is bounded at 5 MiB; oversized
+objects fail the export. A local PostgreSQL, Garage and Restic rehearsal
+restored a snapshot with two icons and repeated the failure and integrity
+checks. This is not a full-size backup benchmark.
+
+The local icon restore now reads the existing compact archive format one
+bounded record at a time. Both the previous and current exporters produce
+this compact envelope; unlike the previous JSON parser, the reader rejects
+other valid JSON layouts, including whitespace or reordered envelope keys.
+It validates the complete archive before storage
+requests, then reads and validates it again while uploading. The source must
+remain unchanged between those passes; a changed source or upload error can
+leave a partially populated isolated destination. A synthetic 128 MiB archive
+parser test passed with a 64 MiB Node heap and less than 112 MiB additional peak
+process memory. This measures the parser alone, not end-to-end recovery.
+
 The disposable rehearsal also encrypts the four backup files together using
 a freshly generated synthetic AES-256-GCM key, uploads the encrypted object to
 a separate private Garage bucket, downloads and authenticates it, and restores
@@ -850,24 +871,39 @@ Read-only recovery permissions and locking have not been tested against R2.
 The optional rehearsal also runs a local-only daily backup prototype twice. It
 exports the database and referenced icons, validates the local manifest,
 uploads to Restic, checks repository data, restores the exact uploaded snapshot,
-and compares its files before atomically updating a local last-success marker.
-The marker records the snapshot ID and path, the database transaction start
-(a conservative snapshot boundary), and verification time. A lock rejects
-overlapping runs; a lock left by a crash requires an
+and compares its files. It then uploads and restores a tagged marker to verify
+its contents before atomically updating a local last-success marker. The marker
+records the snapshot ID and path, the database transaction start (a conservative
+snapshot boundary), and verification time. A local lock rejects overlapping
+backup and recovery runs sharing the fixture root; it does not coordinate
+other hosts or external pruning. A lock left by a crash requires an
 operator to confirm no run is active before removing it. Local plaintext staging
 is removed after each run, but a crash can leave staging behind.
 Online-manifest freshness checks use the snapshot boundary when present. For
 older manifests without it, they warn and use the completion time, which can
 understate the age of recoverable data.
 
-A denied upload and a corrupted repository both cause the prototype to fail
-without changing the previous success marker. A failed verification can still
-leave a newer, unverified Restic snapshot in the repository: recover using the
-marker's exact snapshot ID, not `latest`. The daily prototype's marker itself
-is local and is not protected or recoverable off-site. The restored daily
-snapshot was also used to recover the synthetic PostgreSQL and icon fixtures
-in fresh containers. This tests neither an actual scheduler nor operator alert
-delivery.
+A denied upload, corrupted repository and wrong-password marker-publication
+failure leave the previous local success marker unchanged. A failed run can
+still leave an unmarked data snapshot in the repository. Recovery selects the
+newest tagged marker, rejects an ambiguous ordering or invalid marker rather
+than falling back, and restores and integrity-checks its exact data snapshot.
+Tests also reject a missing marker and a newest marker whose data snapshot is
+missing, without falling back to an older marker.
+The local rehearsal removes the local marker and recovers it from the
+repository, then restores the synthetic PostgreSQL and two icon fixtures in
+fresh containers. Recovery refuses existing destination directories; a failed
+attempt can leave directories requiring inspection and cleanup before retry.
+This tests neither an actual scheduler nor operator alert delivery.
+
+The marker and its data share the Restic repository, password and failure
+domain. A repository writer can publish a marker, and a crash after marker
+upload can leave it available before the local success update. Marker recovery
+is therefore not independent authentication or independent key recovery.
+Both data and marker snapshots are tagged `gp-recovery-anchor`: the separate
+retention test below protects these tags under its particular policy, but no
+production retention or pruning policy is implemented. Anchors, including
+unmarked data from failed runs, can accumulate.
 
 An optional R2 leg starts with that locally recovered daily snapshot, uploads
 its four synthetic files to a new Restic repository in the test bucket, checks
@@ -897,7 +933,9 @@ Garage containers and checked against the post-replacement source fixture,
 including roles, Auth.js, application-served icon bytes and anonymous denial.
 The standalone daily entry point remains loopback-only; this separate opt-in
 fixture is not a production runner or scheduler. Cleanup confirmed that the
-generated R2 prefix had no current objects or multipart uploads.
+generated R2 prefix had no current objects or multipart uploads. That run
+preceded the current shared marker-publication and recovery implementation;
+the current implementation has only been rehearsed against local Garage.
 
 The same rehearsal tags the initial data snapshot and its marker as
 `gp-recovery-anchor`, creates a newer unanchored data snapshot, then runs
@@ -919,6 +957,38 @@ verification file and data were in one synthetic snapshot, unlike the separate
 daily data and marker snapshots. Retention for those separate snapshots, other
 writers and the actual production bucket remains unproven.
 
+On 2026-12-27, a separate local Garage repository tested data and marker
+snapshots as distinct pairs across a 30-day boundary. A plain `--keep-within 30d`
+prune retained a marker just inside the window but removed its data snapshot
+just outside it. A 29-day pair remained and both its marker and referenced data
+were restored and checked. This demonstrates that independently applying the
+window to paired snapshots is unsafe. The daily prototype's recovery-anchor
+tags protect all such snapshots under the earlier tested keep-tag policy, but
+that policy accumulates anchors rather than enforcing 30-day retention. A
+production policy must preserve every retained marker's referenced data and
+coordinate all writers and pruning; it remains unimplemented.
+
+An experimental pair-aware planner uses marker publication time and keeps
+both every marker inside the 30-day window and the newest marker, even after
+missed runs. It proposes removing older markers and only their data that no
+retained marker references; unmarked snapshots are left alone. Unit tests cover
+shared data, the boundary and invalid or ambiguous inputs. A separate local
+Restic repository test applied the proposed IDs, pruned, checked all data and
+restored the boundary pair. The guarded daily fixture's read-only planning
+command also enumerates tagged markers, restores and verifies each marker and
+its data, and rejects an invalid marker before returning a plan. A separate
+fixture-only execution command uses the same local lock, removes the planned
+markers before their unreferenced data, prunes, and checks repository contents.
+The local test rejected an invalid marker without deleting snapshots and
+restored the latest pair after pruning an expired pair. Interrupted removal can
+leave unmarked data behind; a wrong-password failure after marker removal
+confirmed that the old data and current pairs remain, but the old data is not
+automatically removed. Neither command
+independently authenticates markers or coordinates other hosts and external
+writers; the planning step restores every marked backup and is not benchmarked
+at production scale. A production procedure, exclusive maintenance window,
+and destination-specific test are still required.
+
 The latest R2 run backed up 64 MiB of random synthetic bytes in 8.3 seconds,
 checked all repository data in 4.6 seconds and restored the bytes in 5.1
 seconds. These are single-run transport timings, not application backup
@@ -937,28 +1007,26 @@ snapshot ID, path and capture/verification timestamps against a configured
 freshness limit. On failure it can POST a fixed, non-secret event to a loopback
 HTTP alert sink; non-2xx responses and delivery timeouts fail visibly. The
 disposable test exercised missing, stale and invalid markers and a rejecting
-alert sink. An opt-in Discord-format payload was also sent to a loopback mock,
-which accepted it or returned a simulated HTTP 429; both the rate-limit failure
-and rejection of an actual Discord URL were verified. The monitor does not
-retry rate-limited alerts. It intentionally rejects non-loopback destinations:
-this proves local notification plumbing only, not an operator's email, chat,
-or paging route. A production integration must use an approved destination
-with authentication, transport security and independently tested delivery.
+alert sink. Discord delivery now requires explicit opt-in and an exact HTTPS
+Discord webhook URL. Its fixed payload and destination validation were tested
+with a mock transport, and a loopback sink simulated HTTP 429 and timeouts. No
+real Discord webhook was contacted. The monitor does not retry rate-limited
+alerts. A real destination and operator-visible delivery remain untested.
 The marker is not cryptographically authenticated, so the monitor is not proof
 that a remote repository is available or restorable.
 
-This is a disposable local prototype, not an automated production backup.
 The custom fixture archive is held in memory and limited to 64 MiB. Production
-scaling also needs work: the online exporter reads dump files and accumulates
-icon data in memory, while the daily prototype reads all repository data and
-restores every file on each run. Its memory use, runtime and R2 request costs
-have not been assessed for real data.
+scaling also needs work: the exporter still holds the icon reference inventory
+and individual icon bytes in memory; restore also holds that inventory and one
+bounded icon record at a time.
+The daily prototype reads all repository data and restores every file on each
+run. End-to-end memory use, runtime and R2 request costs have not been
+assessed for real data.
 
-Production key storage and recovery, daily-runner integration with Cloudflare R2,
-scheduling, alert delivery, destination-specific recovery and retention
-enforcement across all writers are not implemented or proven. Role passwords
-and other credentials still need separate recovery. A complete production
-process must test these gates and the actual destination before use.
+Production key storage and recovery, destination-specific recovery, alert
+delivery and retention enforcement across all writers are not yet proven.
+Role passwords and other credentials still need separate recovery. A complete
+production process must test these gates and the actual destination before use.
 
 Restic's password is essential to recovery: losing it makes the repository
 unreadable. The password and R2 access credentials need separate, recoverable
@@ -973,16 +1041,270 @@ destination, with a separate production bucket; the existing test bucket remains
 test-only. No production bucket has been configured or accessed. Its name,
 credentials, access separation, and destination-specific recovery and retention
 tests remain outstanding.
-The operator selected a daily backup cadence and 30-day retention. A successful
-daily schedule implies roughly a 24-hour recovery point interval; a missed run
-increases possible data loss. RTO is not currently a priority and remains
-undefined. The selected alert channel is a Discord webhook. GitHub Secrets are
-the intended store for deployment automation's R2 access/storage credentials;
-the exact secret scope and separate emergency recovery for the Restic password
-remain to be designed. The Discord webhook URL is also a credential and must be
-stored as a secret. These choices do not configure a schedule, webhook, GitHub
-workflow, bucket, lifecycle rule or production credential. Destination-specific
-backup, prune, restore and alert-delivery tests remain necessary before use.
+The operator accepts a 24-hour data-loss target and prefers a shorter interval
+if practical. Daily backup and 30-day retention were selected initially;
+a missed run increases possible data loss beyond the target. An hourly cadence
+is a candidate, not an enabled schedule, and requires capacity and recovery
+testing. RTO remains undefined. The operator reports that the Restic password
+is stored in Keeper, and approves a real Discord alert test once the production
+configuration is ready. Destination-specific backup, prune, restore and
+alert-delivery tests remain necessary before use.
+
+#### Prepared backup runner and scheduler
+
+`scripts/daily-backup.mts` is a Linux host runner for a local PostgreSQL
+instance, local Garage bucket and dedicated HTTPS R2 Restic repository prefix.
+It shares the fixture's snapshot exporter and verified-backup pipeline: it
+checks the repository, restores and verifies each backup, publishes and checks
+the marker, then updates the local success marker. It does not initialize a
+repository or install a schedule. Its `recover` action restores the newest
+verified marker and the referenced files into new `daily-recovered-marker`
+and `daily-recovered` directories under the private state directory; it does
+not itself restore them into a running database or bucket.
+`scripts/restore-recovered-database.mts` accepts the recovered logical backup
+and restores its global SQL and custom-format database dump to a fresh local
+PostgreSQL cluster. Set `GP_RECOVERY_CONFIRM_ISOLATED=1`,
+`GP_BACKUP_STATE_DIR`, and `RECOVERY_ADMIN_URL`; the URL must point to the
+local `postgres` database using a dedicated superuser named `gp_recovery_`
+followed by 32 lowercase hexadecimal characters. Use a newly created,
+dedicated cluster, stop all other writers and ensure the administrator name
+does not exist in the source roles.
+
+Some role-membership grants require the source cluster's bootstrap role to
+remain the PostgreSQL bootstrap role in the destination. After independently
+identifying that source role, initialize the fresh cluster with the same
+bootstrap role, add the dedicated recovery administrator, and set
+`RECOVERY_SOURCE_BOOTSTRAP_ROLE` to the source role name. This mode supports
+lowercase ASCII letters, digits and underscores, starting with a letter or
+underscore. It checks that the named role is the destination bootstrap
+superuser, verifies the original backup, and omits exactly one matching
+`CREATE ROLE` statement from a temporary copy of the global SQL. It refuses
+missing or duplicate statements, invalid UTF-8 and global SQL larger than
+64 MiB. Other
+grantor arrangements and role names need separate review; the setting does not
+prove that the selected name was the source bootstrap role. An abrupt process
+termination can leave the temporary global SQL copy in the private state
+directory; inspect and remove it before reuse.
+
+Without that setting, the recovery administrator must be the only non-system
+role, but some membership grants can fail. The checks reject several
+non-pristine cluster states, but do not prove isolation or detect every
+modification. The state-directory lock does not coordinate other hosts, tools
+or processes.
+
+The script validates the manifest and files before executing the global SQL.
+Only restore trusted backups: a repository writer can replace both the data and
+its marker, and the global SQL executes with superuser privileges. Global role
+restore, database creation and database restore are separate operations. A
+failure can leave roles or an incomplete database behind; do not retry into
+that cluster. Inspect the failure and start again with a fresh isolated
+cluster. The new `group_planner_recovery` database is owned by the recovery
+administrator. Recovery initially creates it with connections disabled,
+revokes default public database privileges, then enables connections for the
+restore. It does not reconstruct the source database owner, database-level
+grants or database settings. New logical backup manifests record the source
+database name, owner, raw database ACL and database-wide and per-role database
+settings for review; older manifests may lack these fields. This is not a
+complete database configuration inventory and recovery does not apply the
+recorded values. Review and apply required ownership, grants and settings
+separately before allowing application access; do not assume privilege parity.
+Set `GP_RECOVERY_RESTORE_METADATA=1` for the reviewed, opt-in replay of
+captured database owner, database ACL entries and database/role settings.
+The destination role and owner names must exist after global role restoration;
+the replay rejects missing or system-prefixed role names and resets existing
+database settings before applying the captured values. This is a privilege
+reconstruction procedure, not a guarantee of full source ACL parity.
+Protect the manifest as sensitive backup data: settings may contain secrets.
+Role passwords are excluded from the backup and must be recovered separately.
+Role export and database metadata are not coordinated with concurrent role or
+database configuration changes. The global restore
+uses a single transaction, so custom `CREATE TABLESPACE` statements require a
+separate reviewed procedure and were not tested.
+
+An isolated Linux rehearsal used PostgreSQL 17, Garage and a local Restic
+repository with synthetic data. It recovered a verified marker and snapshot,
+restored a database with a synthetic Auth.js-shaped session table and role
+membership and table grant, and verified two restored icons and anonymous
+denial. It rejected a non-pristine cluster. An injected database-restore
+failure left roles and a database behind, and a retry into that cluster was
+rejected. This was not a full application schema or sign-in test, an R2
+destination test, or evidence of source database privilege parity. It used the
+shared backup and recovery pipeline with local Restic, not the R2-only runner's
+production configuration.
+
+On 2026-12-27, a separate network-isolated Linux rehearsal applied the public
+baseline and Prisma migrations to synthetic PostgreSQL 17 data, backed it up
+to local Restic, recovered its verified marker, and compared row digests for
+all 59 public tables. It also checked a restored role membership and table
+grant, two application-served icons and anonymous Garage denial. The recovery
+created the database without PUBLIC privileges; its owner, application CONNECT
+grant and database and per-role settings did not initially match the source.
+The new manifest retained those synthetic source values for review. After
+explicitly restoring the fixture owner, application CONNECT grant and both
+settings, those checked values matched and a new application-role connection
+observed the settings. This does not establish full ACL or configuration
+parity for another database.
+
+On 2027-01-01, a separate disposable PostgreSQL 17 replay used the opt-in
+metadata restoration procedure. It restored a synthetic database owned by
+`fixture_owner`, granted `fixture_app` database CONNECT, denied PUBLIC CONNECT
+and replayed both `statement_timeout` and `lock_timeout`. Direct queries
+confirmed all five source/check values after restore. This was a focused
+database-metadata rehearsal, not a full application or production rehearsal.
+
+The recovery implementation now verifies the replay immediately after
+application: the database owner, ACL grantees, grantors, privileges and grant
+options, and all database-specific and per-role database settings are compared
+with the manifest. ACL entries granted by a role other than the database owner
+are rejected before restoration and require a separate reviewed procedure.
+This does not prove complete database metadata parity. A separate disposable
+PostgreSQL 17 rehearsal passed owner-granted ACL replay and the grantor-aware
+comparison, and detected unexpected database and per-role settings; non-owner
+grantors were rejected in preflight tests. The earlier full-schema synthetic
+replay preceded these checks.
+
+The metadata replay handles PostgreSQL 17's built-in list-quoted settings,
+including `search_path`, as lists rather than single literals. A disposable
+PostgreSQL 17 restore verified database and per-role lists with embedded commas,
+quotes and empty elements, as well as scalar settings. Other PostgreSQL versions
+and extension-defined settings require separate review; this is not evidence
+of full configuration parity.
+
+On 2027-01-01, `scripts/check-standalone.mts` passed 140 of 141 tests against
+disposable PostgreSQL 17 with all 15 Prisma migrations applied. The skipped test
+requires the separate Garage icon-bundle rehearsal and was not relevant to the
+PostgreSQL suite. Covered paths included auth/session revocation, permissions,
+events and waitlists, RSVP ownership, inventory and guild bank, characters,
+transfers, ships, sieges, freeholds, caravans, alliances, parties and
+administration. This evidence is application acceptance in a synthetic
+database, not real Discord OAuth or production acceptance.
+
+On 2027-01-01, the repository's production Next.js build completed successfully
+and repository lint passed. The build used no production credentials or
+database; its missing database/Auth.js credential warnings are configuration
+gaps for deployment, not build failures.
+
+The application build and restored Auth.js database session worked against the
+recovered data. An anonymous request and an outsider's character write were
+denied, while a group admin's write succeeded. A direct synthetic
+verified-profile sign-in callback reused the application identity; no real
+Discord OAuth exchange occurred. The synthetic non-superuser application role
+needed `BYPASSRLS`: with only table grants, legacy policies prevented the
+profile update because this sign-in path did not set the legacy identity
+context. This tests those particular application checks with a privileged
+server role, not complete application authorization or RLS parity. Selecting
+and reviewing the production application role remains a gate.
+
+After restoring the database,
+`scripts/restore-recovered-icons.mts` validates the archive against that
+database, refuses a non-empty bucket, checks anonymous denial and restores and
+verifies each icon. It requires `GP_RECOVERY_CONFIRM_ISOLATED=1`,
+`RECOVERY_DATABASE_URL`, `RECOVERY_S3_ENDPOINT`, `RECOVERY_S3_ACCESS_KEY`
+and `RECOVERY_S3_SECRET_KEY`, as well as `GP_BACKUP_STATE_DIR`. Those recovery
+settings must describe an isolated database and a separate local Garage
+`group-icons` bucket; the confirmation does not itself enforce isolation from
+other local writers. Stop those writers before restoring. An upload or
+interruption may leave a partially populated recovery bucket.
+
+`plan-retention` checks every tagged pair before proposing 30-day removals.
+`prune-retention` requires `GP_BACKUP_MAINTENANCE_CONFIRMED=1`, deletes
+expired markers before unshared data and then verifies the repository. This
+confirmation is not a distributed lock: first stop all backup, recovery,
+pruning and other repository writers on every host and keep them stopped until
+maintenance finishes. Unmarked snapshots are not automatically deleted.
+The local lock coordinates only commands using the same state directory.
+
+Inactive templates in `docker/systemd/` run the backup daily at 02:00 UTC,
+send an immediate failure alert, and check freshness hourly. They assume the
+repository is installed at `/opt/group-planner`, Node at `/usr/bin/node`, a
+`group-planner-backup` account and a private state directory at
+`/var/lib/group-planner/backup`. Adapt those paths and account to the approved
+host before use. Install unit files as root-owned, non-executable mode `0644`;
+do not enable them until configuration and destination tests are approved.
+The host also needs Node 24 or later, the repository dependencies including
+`tsx`, PostgreSQL client tools at least as new as the source server and the
+reviewed Restic executable. The database account must be able to export the
+database and required global roles.
+
+The backup service reads `/etc/group-planner/backup.env` with these settings:
+
+* `GP_BACKUP_STATE_DIR`: absolute, owner-only Linux directory owned by the
+  service account; its space holds plaintext database and icon exports.
+* `GP_BACKUP_RESTIC_BINARY`: absolute path to the reviewed Restic executable.
+* `GP_BACKUP_REPOSITORY`: `s3:https://<account>.r2.cloudflarestorage.com/<bucket>/<prefix>`.
+  The repository must already exist and be dedicated to this backup policy.
+* `APP_DATABASE_URL`, `S3_ENDPOINT`, `S3_REGION=garage`,
+  `S3_BUCKET=group-icons`, `S3_ACCESS_KEY`, and `S3_SECRET_KEY`: the local
+  source database and private Garage bucket.
+* `GP_BACKUP_MIN_FREE_BYTES`: positive minimum available state-directory space.
+
+The alert services read a separate `/etc/group-planner/backup-alert.env`:
+`BACKUP_SUCCESS_MARKER` points to `daily-last-success.json` in the state
+directory, `BACKUP_MONITOR_MAX_AGE_SECONDS` supplies the approved freshness
+limit, and `BACKUP_ALERT_FORMAT=discord` and
+`BACKUP_ALERT_ALLOW_DISCORD=1` enable the approved webhook. Protect both
+environment files as secrets; do not put their contents in source control. The
+three units also load `/etc/group-planner/secrets/backup-secrets.env`, which
+contains the Restic password, R2 keys and `BACKUP_ALERT_URL`. The system
+manager reads this file; it must not be readable by other host users.
+The immediate failure notifier and freshness monitor exit nonzero on failure,
+including failed alert delivery. An independent host-down or missed-timer
+alert is still needed: a stopped host cannot send its own notification.
+
+The local rehearsal tests the shared pipeline with synthetic PostgreSQL,
+Garage and Restic destinations. The Linux entry point, inactive units, actual
+R2 permissions, production-sized workload and real Discord route require
+destination-specific validation before this is a production recovery plan.
+The runner's local lock can remain after a crash; confirm that no operation
+is running before an operator removes a stale lock. Secure or remove any
+plaintext stage left by an interrupted process.
+
+#### Prepared secret provisioning
+
+The manually triggered `.github/workflows/provision-backup-secrets.yml` is
+disabled unless the repository variable `GP_BACKUP_SECRETS_PROVISIONING_ENABLED`
+is explicitly set to `true`. Its job accepts only `main` and uses the GitHub
+`Production` environment. On 2027-01-01, the environment was configured and
+verified to require approval from `@homotechsual`, restrict deployment to
+`main`, and disallow administrator bypass. Self-approval is allowed, so this
+is not an independent review. The workflow's own branch check and variable
+are not substitutes for those GitHub protections. Do not enable or run the
+workflow merely because it exists.
+
+The workflow expects the four named backup secrets in `Production`, plus a
+dedicated `GP_BACKUP_SSH_PRIVATE_KEY` and independently verified
+`GP_BACKUP_SSH_KNOWN_HOSTS`. It sends the values over pinned-host-key SSH to
+`group-planner-backup-provision@host.groupplanner.app`; it does not print them.
+The installed host setup comprises:
+
+* A dedicated SSH account and key restricted to the forced command below,
+  with no password login, forwarding, PTY or other interactive access. The
+  account must not share development deployment credentials.
+* A root-owned, non-user-writable receiver installed as
+  `/usr/local/lib/group-planner/receive-backup-secrets.py`, copied from
+  `scripts/receive-backup-secrets.py`, with root-controlled parent directories
+  and SSH authorization files. The authorized key must force
+  `/usr/bin/python3 /usr/local/lib/group-planner/receive-backup-secrets.py`
+  and use OpenSSH `restrict`; verify the installed SSH configuration actually
+  enforces those restrictions.
+* A root-controlled `/etc/group-planner` parent and a
+  `/etc/group-planner/secrets` directory owned by the receiver account with
+  mode `0700`. The receiver creates one mode-`0600` environment file. It
+  refuses to overwrite an existing file, so a rerun or rotation requires a
+  separate reviewed procedure; never replace the Restic password without
+  preserving access to existing backups.
+
+On 2027-01-01 the dedicated account, receiver and private directory were
+installed. A disposable SSH key and synthetic values verified delivery,
+arbitrary-command and port-forwarding denial, file ownership and mode, and
+no-overwrite behavior; the temporary key and fixture were removed. A separate
+dedicated CI key was then installed and tested with synthetic values, and its
+private key and the verified host public key were stored in the protected
+GitHub environment. The account password is locked and the authorized key is
+restricted. No backup secret environment file exists on the host. The actual
+GitHub-to-host path, systemd environment parsing and backup secret values
+remain untested. Do not enable or run the workflow until those checks and host
+configuration are reviewed.
 
 Run the disposable rehearsal on Windows with PowerShell 7, PostgreSQL 17
 client tools, Node, Yarn, Docker Desktop's local Linux engine and the pinned
@@ -1031,8 +1353,9 @@ do not expose the admin endpoint publicly.
 
 `scripts/check-backup-readiness.mts` checks the rehearsal's completed
 `manifest.json`, the hashes and lengths of its required `globals.sql`,
-`database.dump` and `garage.tar` files, backup age and free space at a selected
-filesystem path. Set `BACKUP_DIRECTORY`, `BACKUP_CAPACITY_PATH`,
+`database.dump` and `garage.tar` files for the physical fixture, or
+`icons.json` instead of `garage.tar` for the logical export, plus backup age
+and free space at a selected filesystem path. Set `BACKUP_DIRECTORY`, `BACKUP_CAPACITY_PATH`,
 `BACKUP_MAX_AGE_SECONDS` and `BACKUP_MIN_FREE_BYTES`; no thresholds are
 defaulted. Tests covered stale, incomplete and corrupted backups and low
 capacity. The selected filesystem is not automatically Garage's data or
@@ -1042,17 +1365,16 @@ consistent, authentic or restorable backup.
 These checks and `scripts/check-backup-monitor.mts` return a failure exit on
 invalid configuration, failed checks or failed alert delivery. The freshness
 monitor can POST either its event JSON or Discord-compatible `content` payload
-to a loopback-only HTTP test sink; the sink's non-2xx response (including a
-simulated Discord 429) makes the check fail. Tests exercised stale and missing
+to a loopback HTTP test sink or, with explicit opt-in, an HTTPS Discord webhook;
+a non-2xx response (including a simulated Discord 429) makes the check fail.
+Tests exercised stale and missing
 markers, invalid data, low capacity, expired certificates and alert rejection.
 The tests prove that a scheduler could observe a nonzero result and that the
-local mock receives a payload. No scheduler, heartbeat or operator destination
-has been configured, and the monitor deliberately refuses real Discord URLs.
-Consequently, no failure has been shown to reach an operator. Before production,
-an approved runner must execute the checks, forward failures and timeouts to
-the selected Discord webhook, alert independently when a successful run is
-missing, and pass an end-to-end notification test. Capacity limits, backup
-frequency and recovery targets remain to be set for that deployment.
+local mock receives a payload. The prepared systemd units are not installed;
+no heartbeat or operator destination has been configured. No failure has been
+shown to reach an operator. Before production, test the selected Discord
+webhook end to end and arrange independent alerts when the host or timer stops.
+Capacity limits and recovery targets remain to be set for that deployment.
 
 #### Read-only adoption evidence
 
@@ -1379,8 +1701,13 @@ a fresh coordinated post-freeze capture and explicit approval.
 
 ### Production-hosting preparation
 
-1. Review host capacity and the impact of running development and production
-   on the same host. Define separate production Compose resources, database,
+On 2027-01-01 a read-only host check reported 2 CPUs, 3.7 GiB total memory,
+about 2.3 GiB available memory, no swap, and about 46.9 GiB available on the
+shared filesystem for `/`, `/opt` and `/var`. This is a point-in-time
+observation, not proof of capacity for production, backup staging or recovery.
+
+1. The operator chose the existing host. Review its capacity and the impact of
+   running development and production on it. Define separate production Compose resources, database,
    storage, credentials, networks and restricted deployment permissions.
 2. Configure firewall, DNS, HTTPS and certificate renewal and production
    Discord OAuth. The current live site uses a different domain; verify its
@@ -1391,10 +1718,11 @@ a fresh coordinated post-freeze capture and explicit approval.
    and access credentials before relying on them.
 4. Agree capacity and backup-age thresholds. Test readiness, certificate
    expiry, capacity, backup freshness and actual Discord alert delivery.
-5. Document and rehearse cutover and rollback. Freeze source writes, capture a
+5. Document and rehearse cutover and forward recovery. Freeze source writes, capture a
    fresh coordinated export and inventory, migrate and verify, then require
-   explicit approval before switching traffic. After standalone writes, rollback
-   requires reconciliation or an explicitly approved recovery point.
+   explicit approval before switching traffic. After standalone writes, restore
+   standalone from a verified backup rather than switching directly to the
+   outdated Supabase database; the last backup determines potential data loss.
 
 ## Next Actions
 
@@ -1412,18 +1740,17 @@ space is below 10 GiB. These thresholds are not operator-approved or configured.
    and verify the exclusive bucket writer window described above. If this
    cannot be done, the Garage import mode is not safe to use. Do not configure
    production without approval.
-2. **Backup and recovery:** Configure nothing yet. Name and provision the
-   separate production R2 bucket only after approval; define GitHub Secret
-   scope and independent Restic-password recovery, then test backup, 30-day
-   pruning and restore against that destination. A GitHub `Production`
-   environment with scoped secrets and separate password-manager recovery is
-   the proposed credential plan, not a configured setup. Daily cadence and
-   30-day retention are selected; RTO remains deferred.
+2. **Backup and recovery:** Configure nothing yet. The operator named the
+   separate production R2 bucket and the four GitHub `Production` secret
+   names, and reports the Restic password is stored in Keeper. Review the
+   prepared workflow and obtain approval before enabling it or testing backup,
+   30-day pruning and isolated restore against the actual destination.
+   RTO remains deferred.
 3. **Monitoring:** Choose capacity and freshness thresholds, then test the
    Discord webhook delivery path and missed-run alerts with a disposable
    endpoint before configuring any production schedule or alert. The proposed
-   thresholds above still need approval. Do not send a real Discord test until
-   the webhook secret is configured and an operator approves the test.
+   thresholds above still need approval. The operator approved one real
+   Discord test once the webhook secret and host are configured.
 4. **Migration readiness:** Disposable baseline adoption, migration deployment,
    synthetic icon import, application reads and isolated restore are rehearsed.
    The historical 2026-12-01 snapshot's schema mapping and migration deployment
@@ -1435,8 +1762,31 @@ space is below 10 GiB. These thresholds are not operator-approved or configured.
 
 > Continue through these tasks using disposable fixtures only. Do not configure
 > real off-site storage, deploy, or change production. Stop and report decisions
-> that require my destination, recovery targets or approval. Daily backups and
-> 30-day retention are selected. Remaining operator inputs: provide a current
-> post-freeze source snapshot locally, name the separate production R2 bucket,
-> approve or replace the proposed alert thresholds and credential/recovery plan,
-> and approve a real Discord delivery test. RTO stays deferred.
+> that require my destination, recovery targets or approval. The later operator
+> decisions above select the host and recovery approach, approve the restricted
+> secret receiver and one eventual Discord test, and set a 24-hour data-loss
+> target. They do not approve real R2 access, source freeze, application
+> deployment or cutover. RTO stays deferred.
+
+### Cutover gate inputs
+
+`scripts/check-cutover-gate.mts` is an operator checklist, not proof of
+readiness. Its inputs are assertions: it does not verify the archive checksum,
+snapshot freshness, write freeze, destination or rehearsal results. It does
+not execute a cutover and cannot authorize one; it exits unsuccessfully even
+when the supplied assertions are complete. Before switching traffic,
+provide values through local environment variables or the GitHub Production
+environment; do not place passwords or webhook URLs in source control or chat:
+
+* the Cloudflare R2 account ID and dedicated bucket;
+* the R2 credential secret names and independent Restic-password recovery path;
+* an approved Discord webhook secret name and cutover alert window;
+* a local post-freeze snapshot directory under `.backups`;
+* evidence that source writes were frozen and destination/R2 rehearsal passed;
+* real Discord OAuth acceptance and real Discord alert-test approval;
+* an explicit cutover window and rollback/recovery target.
+
+The existing 2026-12-12 snapshot is evidence of a read-only capture, not a
+cutover snapshot: its capture metadata reports `coordinatedWriteFreeze: false`.
+The checklist rejects its recorded lack of a coordinated write freeze; it
+cannot establish whether another snapshot was taken during a freeze.

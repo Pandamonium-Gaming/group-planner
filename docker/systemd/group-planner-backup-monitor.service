@@ -1,0 +1,15 @@
+[Unit]
+Description=Check Group Planner backup freshness
+
+[Service]
+Type=oneshot
+User=group-planner-backup
+Group=group-planner-backup
+WorkingDirectory=/opt/group-planner
+EnvironmentFile=/etc/group-planner/backup-alert.env
+EnvironmentFile=/etc/group-planner/secrets/backup-secrets.env
+ExecStart=/usr/bin/node --import tsx scripts/check-backup-monitor.mts
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict

@@ -1,7 +1,9 @@
 import { lstat, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
-import { runDailyBackupFixture } from './daily-backup-fixture-core.mts';
+import {
+  planDailyBackupRetentionFixture, pruneDailyBackupRetentionFixture, recoverDailyBackupFixture, runDailyBackupFixture,
+} from './daily-backup-fixture-core.mts';
 
 const rootValue = process.env.GP_DAILY_FIXTURE_ROOT;
 const binary = process.env.GP_RESTIC_REHEARSAL_BINARY;
@@ -46,4 +48,16 @@ Object.assign(resticEnv, {
   RESTIC_REPOSITORY: repositoryValue, RESTIC_PASSWORD: password,
   AWS_ACCESS_KEY_ID: backupAccessKey, AWS_SECRET_ACCESS_KEY: backupSecretKey, AWS_DEFAULT_REGION: 'garage',
 });
-await runDailyBackupFixture(root, binary, resticEnv, 'daily-last-success.json');
+if (process.argv[2] === 'recover') {
+  await recoverDailyBackupFixture(root, binary, resticEnv);
+} else if (process.argv[2] === 'plan-retention') {
+  console.log(JSON.stringify(await planDailyBackupRetentionFixture(root, binary, resticEnv)));
+} else if (process.argv[2] === 'prune-retention') {
+  console.log(JSON.stringify(await pruneDailyBackupRetentionFixture(root, binary, resticEnv,
+    process.env.GP_DAILY_FIXTURE_REJECT_RETENTION_DATA === '1')));
+} else if (process.argv[2] === undefined || process.argv[2] === 'backup') {
+  await runDailyBackupFixture(root, binary, resticEnv, 'daily-last-success.json',
+    process.env.GP_DAILY_FIXTURE_REJECT_MARKER === '1');
+} else {
+  throw new Error('Usage: rehearse-daily-backup.mts [backup|recover|plan-retention|prune-retention]');
+}

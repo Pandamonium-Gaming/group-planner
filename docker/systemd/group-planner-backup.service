@@ -1,0 +1,17 @@
+[Unit]
+Description=Group Planner verified backup
+OnFailure=group-planner-backup-alert.service
+
+[Service]
+Type=oneshot
+User=group-planner-backup
+Group=group-planner-backup
+WorkingDirectory=/opt/group-planner
+EnvironmentFile=/etc/group-planner/backup.env
+EnvironmentFile=/etc/group-planner/secrets/backup-secrets.env
+ExecStart=/usr/bin/node --import tsx scripts/daily-backup.mts backup
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/group-planner/backup

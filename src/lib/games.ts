@@ -5,6 +5,10 @@ import { WOW_FOREVER_CONFIG } from '@/games/wowforever/config/game';
 
 export type GameId = 'aoc' | 'starcitizen' | 'ror' | 'wowforever';
 
+export function isStarCitizenSlug(slug: string): boolean {
+  return slug === 'starcitizen' || slug === 'star-citizen';
+}
+
 export interface GameConfig {
   id: GameId;
   name: string;
