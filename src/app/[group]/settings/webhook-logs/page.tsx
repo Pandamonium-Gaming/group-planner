@@ -4,7 +4,7 @@ import React, { use, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useGroupData } from '@/hooks/useGroupData';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { webhookHeaders } from '@/lib/webhookClient';
+import { apiFetch } from '@/lib/apiFetch';
 
 interface WebhookLog {
   id: string;
@@ -36,8 +36,8 @@ export default function WebhookLogsPage({ params }: { params: Promise<{ group: s
       setLoading(true);
       setError(false);
       try {
-        const response = await fetch(`/api/group/webhook-logs?group_id=${encodeURIComponent(id)}&page=${page}`, {
-          credentials: 'include', cache: 'no-store', headers: await webhookHeaders(),
+        const response = await apiFetch(`/api/group/webhook-logs?group_id=${encodeURIComponent(id)}&page=${page}`, {
+          credentials: 'include', cache: 'no-store',
         });
         if (!response.ok) throw new Error(`Unable to load webhook logs (${response.status})`);
         const data = await response.json() as { logs: WebhookLog[]; hasMore: boolean };

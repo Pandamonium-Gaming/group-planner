@@ -1,16 +1,14 @@
 'use client';
 
+import React, { useState, useEffect, useMemo } from 'react';
 import { GuildRankBadge, GuildRankText } from '@/components/characters/GuildRankBadge';
-
-import { useState, useEffect, useMemo } from 'react';
 import { 
   Ship, Plus, Trash2, Loader2, AlertCircle,
   Sword, Shield, Package, Wrench, Search, Rocket, Heart,
   Zap, Users, Plane, Target, Radio, Pickaxe, Boxes, Truck
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/apiFetch';
 import { CharacterWithProfessions } from '@/lib/types';
-import { getClientAuthStack } from '@/lib/authStack';
 import shipsData from '@/config/games/star-citizen-ships.json';
 import { getManufacturerLogo } from '@/config/games/star-citizen-utils';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -230,84 +228,40 @@ export function FleetView({ characters, userId, canManage, groupId }: FleetViewP
     setLoading(true);
     setError(null);
     try {
-      if (groupId) {
-        try {
-          let headers: HeadersInit | undefined;
-          if (getClientAuthStack() !== 'v2') {
-            const session = await supabase.auth.getSession();
-            const accessToken = session.data.session?.access_token;
-            if (!accessToken) {
-              throw new Error('Missing Supabase access token for fleet overview');
-            }
-            headers = { authorization: `Bearer ${accessToken}` };
-          }
-
-          const response = await fetch(`/api/group/ships-overview?group_id=${groupId}`, {
-            headers,
-            credentials: 'include',
-          });
-
-          if (response.ok) {
-            const result = await response.json();
-            const overviewCharacters = (result.characters || []) as CharacterWithProfessions[];
-            const overviewShips = (result.ships || []) as CharacterShip[];
-            const overviewOwnCharacterIds = (result.ownCharacterIds || []) as string[];
-            const sourceCharacters = overviewCharacters.length > 0 ? overviewCharacters : characters;
-
-            const shipsByCharacter: Record<string, CharacterShip[]> = {};
-            sourceCharacters.forEach(char => {
-              shipsByCharacter[char.id] = [];
-            });
-
-            overviewShips.forEach(ship => {
-              if (shipsByCharacter[ship.character_id]) {
-                shipsByCharacter[ship.character_id].push(ship);
-              }
-            });
-
-            setFleetCharacters(sourceCharacters);
-            setOwnCharacterIds(overviewOwnCharacterIds);
-            setCharacterShips(shipsByCharacter);
-            setLoading(false);
-            return;
-          } else {
-            const errorData = await response.json().catch(() => ({}));
-            console.error('Fleet ships overview API error:', response.status, errorData);
-          }
-        } catch (apiError) {
-          console.error('Fleet ships overview API fetch error:', apiError);
-        }
+      if (!groupId) throw new Error('Group not found');
+      const response = await apiFetch(`/api/group/ships-overview?group_id=${encodeURIComponent(groupId)}`, {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({})) as { error?: string; details?: string };
+        throw new Error(payload.details || payload.error || `Failed to load ships (${response.status})`);
       }
 
+      const result = await response.json() as {
+        characters?: CharacterWithProfessions[];
+        ships?: CharacterShip[];
+        ownCharacterIds?: string[];
+      };
+      if (!Array.isArray(result.characters) || !Array.isArray(result.ships) || !Array.isArray(result.ownCharacterIds)) {
+        throw new Error('Invalid ships overview response');
+      }
+
+      const sourceCharacters = result.characters.length > 0 ? result.characters : characters;
       const shipsByCharacter: Record<string, CharacterShip[]> = {};
-      characters.forEach(char => {
-        shipsByCharacter[char.id] = [];
+      sourceCharacters.forEach(char => { shipsByCharacter[char.id] = []; });
+      result.ships.forEach(ship => {
+        if (shipsByCharacter[ship.character_id]) shipsByCharacter[ship.character_id].push(ship);
       });
 
-      if (characters.length > 0) {
-        const { data, error: fetchError } = await supabase
-          .from('character_ships')
-          .select('*')
-          .in('character_id', characters.map(c => c.id));
-
-        if (fetchError) {
-          console.error('Error loading ships:', fetchError);
-          throw fetchError;
-        }
-
-        if (data) {
-          data.forEach(ship => {
-            if (shipsByCharacter[ship.character_id]) {
-              shipsByCharacter[ship.character_id].push(ship);
-            }
-          });
-        }
-      }
-      setFleetCharacters(characters);
-      setOwnCharacterIds([]);
+      setFleetCharacters(sourceCharacters);
+      setOwnCharacterIds(result.ownCharacterIds);
       setCharacterShips(shipsByCharacter);
     } catch (err) {
       console.error('Failed to load ships:', err);
+      setFleetCharacters([]);
+      setOwnCharacterIds([]);
+      setCharacterShips({});
       setError(err instanceof Error ? err.message : 'Failed to load ships');
     } finally {
       setLoading(false);
@@ -348,37 +302,21 @@ export function FleetView({ characters, userId, canManage, groupId }: FleetViewP
     setError(null);
 
     try {
-      if (getClientAuthStack() === 'v2') {
-        const headers: HeadersInit = {
-          'Content-Type': 'application/json',
-        };
+      const response = await apiFetch('/api/group/ships', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          group_id: groupId,
+          character_id: selectedCharacter,
+          ship_id: selectedShip,
+          ownership_type: ownershipType,
+        }),
+      });
 
-        const response = await fetch('/api/group/ships', {
-          method: 'POST',
-          credentials: 'include',
-          headers,
-          body: JSON.stringify({
-            group_id: groupId,
-            character_id: selectedCharacter,
-            ship_id: selectedShip,
-            ownership_type: ownershipType,
-          }),
-        });
-
-        if (!response.ok) {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          throw new Error(payload.details || payload.error || `Failed to add ship (${response.status})`);
-        }
-      } else {
-        const { error: insertError } = await supabase
-          .from('character_ships')
-          .insert({
-            character_id: selectedCharacter,
-            ship_id: selectedShip,
-            ownership_type: ownershipType,
-          });
-
-        if (insertError) throw insertError;
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        throw new Error(payload.details || payload.error || `Failed to add ship (${response.status})`);
       }
 
       await loadCharacterShips();
@@ -403,33 +341,19 @@ export function FleetView({ characters, userId, canManage, groupId }: FleetViewP
     setDeleteConfirmOpen(false);
     setError(null);
     try {
-      if (getClientAuthStack() === 'v2') {
-        const response = await fetch('/api/group/ships', {
-          method: 'DELETE',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            group_id: groupId,
-            ship_record_id: shipIdToDelete,
-          }),
-        });
+      const response = await apiFetch('/api/group/ships', {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          group_id: groupId,
+          ship_record_id: shipIdToDelete,
+        }),
+      });
 
-        if (!response.ok) {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          throw new Error(payload.details || payload.error || `Failed to delete ship (${response.status})`);
-        }
-      } else {
-        const { error: deleteError } = await supabase
-          .from('character_ships')
-          .delete()
-          .eq('id', shipIdToDelete);
-
-        if (deleteError) {
-          console.error('Error deleting ship:', deleteError);
-          throw deleteError;
-        }
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        throw new Error(payload.details || payload.error || `Failed to delete ship (${response.status})`);
       }
 
       await loadCharacterShips();

@@ -1,4 +1,12 @@
 {
+  "eventWaitlist": {
+    "title": "Waitlist",
+    "joined": "Added to the waitlist. You will be promoted automatically when a matching slot opens.",
+    "join": "Join waitlist",
+    "withdraw": "Withdraw signup",
+    "removeGuest": "Remove guest",
+    "saved": "Signup updated"
+  },
   "groupSettingsTabs": {
     "title": "Group settings sections",
     "general": "General",
@@ -410,6 +418,9 @@
     "deleteConfirm": "Are you sure you want to delete this party?"
   },
   "event": {
+    "timesInTimezone": "Times are in {{timezone}}.",
+    "timezoneUnavailable": "Your saved timezone could not be loaded. Reload the page and try again.",
+    "invalidLocalTime": "This time is invalid or occurs twice due to a clock change. Choose a different time.",
     "createEvent": "Create Event",
     "editEvent": "Edit Event",
     "eventName": "Event Name",
@@ -1240,6 +1251,10 @@
     "events_delete_any": {
       "name": "Delete Any Event",
       "description": "Delete other members' events"
+    },
+    "events_manage_rsvps": {
+      "name": "Manage event RSVPs",
+      "description": "Respond on behalf of members and remove guest signups"
     },
     "events_rsvp": {
       "name": "RSVP to Events",

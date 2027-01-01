@@ -1,6 +1,9 @@
 'use server';
 
-import { supabase } from '@/lib/supabase';
+import { auth } from '@/auth';
+import { getDataBackend } from '@/server/data/backend';
+import { submitStandaloneGuest } from '@/server/groups/guest-event-service';
+import { MemberRequestError } from '@/server/groups/member-request';
 
 interface GuestRsvpRequest {
   eventId: string;
@@ -11,7 +14,14 @@ interface GuestRsvpRequest {
 }
 
 export async function submitGuestRsvp(data: GuestRsvpRequest) {
+  if (getDataBackend() === 'postgres') {
+    try { return await submitStandaloneGuest((await auth())?.user?.id ?? null, data, true); } catch (error) {
+      console.error('[events] Allied signup failed:', error);
+      return { error: error instanceof MemberRequestError ? error.message : 'Failed to register for event' };
+    }
+  }
   try {
+    const { supabase } = await import('@/lib/supabase');
     // Verify the event exists and get its clan
     const { data: event, error: eventError } = await supabase
       .from('events')
@@ -59,4 +69,3 @@ export async function submitGuestRsvp(data: GuestRsvpRequest) {
     return { error: err instanceof Error ? err.message : 'Failed to submit RSVP' };
   }
 }
-

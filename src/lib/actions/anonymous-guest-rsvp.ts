@@ -1,7 +1,9 @@
 'use server';
 
-import { supabase } from '@/lib/supabase';
 import { EventRole } from '@/lib/events';
+import { getDataBackend } from '@/server/data/backend';
+import { submitStandaloneGuest } from '@/server/groups/guest-event-service';
+import { MemberRequestError } from '@/server/groups/member-request';
 
 interface AnonymousGuestRsvpInput {
   eventId: string;
@@ -12,7 +14,14 @@ interface AnonymousGuestRsvpInput {
 }
 
 export async function submitAnonymousGuestRsvp(input: AnonymousGuestRsvpInput) {
+  if (getDataBackend() === 'postgres') {
+    try { return await submitStandaloneGuest(null, input, false); } catch (error) {
+      console.error('[events] Guest signup failed:', error);
+      return { error: error instanceof MemberRequestError ? error.message : 'Failed to register for event' };
+    }
+  }
   try {
+    const { supabase } = await import('@/lib/supabase');
     // Validate event exists and is public
     const { data: event, error: eventError } = await supabase
       .from('events')
@@ -56,4 +65,3 @@ export async function submitAnonymousGuestRsvp(input: AnonymousGuestRsvpInput) {
     return { error: err instanceof Error ? err.message : 'Unknown error occurred' };
   }
 }
-

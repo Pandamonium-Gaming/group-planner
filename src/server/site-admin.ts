@@ -5,14 +5,28 @@ import { auth } from '@/auth';
 import { getServerAuthStack } from '@/lib/authStack';
 import { AdminError } from '@/server/admin-errors';
 
-export async function siteAdminContext(request: NextRequest) {
-  const { client, userId } = await webhookSession(request);
-  if (!userId) return { client, userId, allowed: false };
+function allowedSiteAdmins() {
   const ids = (process.env.SITE_ADMIN_DISCORD_IDS || '').split(',').map(id => id.trim()).filter(Boolean);
-  if (!ids.length) return { client, userId, allowed: false };
+  if (!ids.length) return [];
   if (!ids.every(isDiscordRoleId)) {
     throw new AdminError('site_allowlist', `${ids.filter(id => !isDiscordRoleId(id)).length} of ${ids.length} entries are not 17–20 digit IDs`);
   }
+  return ids;
+}
+
+export async function standaloneSiteAdminContext() {
+  const user = (await auth())?.user;
+  const userId = user?.id;
+  if (!userId) return { userId: null, allowed: false };
+  const ids = allowedSiteAdmins();
+  return { userId, allowed: !!ids.length && typeof user.discordId === 'string' && ids.includes(user.discordId) };
+}
+
+export async function siteAdminContext(request: NextRequest) {
+  const { client, userId } = await webhookSession(request);
+  if (!userId) return { client, userId, allowed: false };
+  const ids = allowedSiteAdmins();
+  if (!ids.length) return { client, userId, allowed: false };
   let discordId: unknown;
   if (getServerAuthStack() === 'v2') {
     discordId = (await auth())?.user?.discordId;

@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Webhook, Bell, BellOff, Check, AlertCircle, Loader2 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
 import { testDiscordWebhook } from '@/lib/discord';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { getClientAuthStack } from '@/lib/authStack';
+import { readGroupSettingsFields } from '@/lib/groupSettings';
+import { apiFetch } from '@/lib/apiFetch';
 
 interface GroupDiscordSettingsProps {
   groupId: string;
@@ -34,49 +34,26 @@ export function GroupDiscordSettings({
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const { t } = useLanguage();
-  const canUseV2Api = getClientAuthStack() === 'v2' && typeof fetch === 'function';
+  const [settingsReady, setSettingsReady] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
 
-    const syncFromProps = () => {
-      if (!isMounted) return;
-      setWebhookUrl(currentWebhookUrl);
-      setWelcomeWebhookUrl(currentWelcomeWebhookUrl);
-      setEventsEnabled(notifyOnEvents);
-      setAnnouncementsEnabled(notifyOnAnnouncements);
-    };
-
-    syncFromProps();
-
     async function refreshFromApi() {
-      if (!canUseV2Api) {
-        return;
-      }
-
+      setSettingsReady(false);
+      setError(null);
+      setWebhookUrl('');
+      setWelcomeWebhookUrl('');
+      setSaved(false);
+      setTestResult(null);
       try {
         const fields = [
           'group_webhook_url',
           'group_welcome_webhook_url',
           'notify_on_events',
           'notify_on_announcements',
-        ].join(',');
-
-        const response = await fetch(
-          `/api/group/settings?group_id=${encodeURIComponent(groupId)}&view=group_fields&fields=${encodeURIComponent(fields)}`,
-          {
-            method: 'GET',
-            credentials: 'include',
-            cache: 'no-store',
-          }
-        );
-
-        if (!response.ok) {
-          return;
-        }
-
-        const payload = (await response.json()) as { fields?: Record<string, unknown> };
-        const apiFields = payload.fields || {};
+        ];
+        const apiFields = await readGroupSettingsFields(groupId, fields);
 
         if (!isMounted) return;
 
@@ -84,8 +61,10 @@ export function GroupDiscordSettings({
         setWelcomeWebhookUrl((apiFields.group_welcome_webhook_url as string | null) || '');
         setEventsEnabled((apiFields.notify_on_events as boolean | undefined) ?? true);
         setAnnouncementsEnabled((apiFields.notify_on_announcements as boolean | undefined) ?? true);
+        setSettingsReady(true);
       } catch (refreshError) {
         console.error('[GroupDiscordSettings] Failed to refresh settings from API:', refreshError);
+        if (isMounted) setError(refreshError instanceof Error ? refreshError.message : 'Failed to load settings');
       }
     }
 
@@ -95,7 +74,6 @@ export function GroupDiscordSettings({
       isMounted = false;
     };
   }, [
-    canUseV2Api,
     currentWebhookUrl,
     currentWelcomeWebhookUrl,
     groupId,
@@ -110,6 +88,7 @@ export function GroupDiscordSettings({
   };
 
   const handleSave = async () => {
+    if (!settingsReady) return;
     setSaving(true);
     setError(null);
     setSaved(false);
@@ -123,8 +102,7 @@ export function GroupDiscordSettings({
         notify_on_announcements: announcementsEnabled,
       };
 
-      if (canUseV2Api) {
-        const response = await fetch('/api/group/settings', {
+      const response = await apiFetch('/api/group/settings', {
           method: 'POST',
           credentials: 'include',
           headers: {
@@ -135,19 +113,11 @@ export function GroupDiscordSettings({
             group_id: groupId,
             changes: updateData,
           }),
-        });
+      });
 
-        if (!response.ok) {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          throw new Error(payload.details || payload.error || `Failed to save settings (${response.status})`);
-        }
-      } else {
-        const { error: updateError } = await supabase
-          .from('groups')
-          .update(updateData)
-          .eq('id', groupId);
-
-        if (updateError) throw updateError;
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        throw new Error(payload.details || payload.error || `Failed to save settings (${response.status})`);
       }
 
       setSaved(true);
@@ -161,6 +131,7 @@ export function GroupDiscordSettings({
   };
 
   const handleTest = async () => {
+    if (!settingsReady) return;
     const webhookToTest = webhookUrl.trim();
     
     if (!webhookToTest) {
@@ -258,7 +229,7 @@ export function GroupDiscordSettings({
       {webhookUrl && isValidWebhookUrl(webhookUrl) && (
         <button
           onClick={handleTest}
-          disabled={testing}
+          disabled={testing || !settingsReady}
           className="flex items-center gap-2 px-3 py-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 rounded-lg transition-colors disabled:opacity-50 cursor-pointer border border-purple-500/30 text-sm"
         >
           {testing ? (
@@ -341,7 +312,7 @@ export function GroupDiscordSettings({
         <button
           onClick={handleSave}
           disabled={
-            saving ||
+            saving || !settingsReady ||
             !!(webhookUrl && !isValidWebhookUrl(webhookUrl)) ||
             !!(welcomeWebhookUrl && !isValidWebhookUrl(welcomeWebhookUrl))
           }

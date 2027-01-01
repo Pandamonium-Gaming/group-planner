@@ -6,6 +6,7 @@
  */
 
 import { Event, Announcement, getEventTypeForGame } from './events';
+import { apiFetch } from './apiFetch';
 import { Clan } from './types';
 import { getURL } from './url';
 import {
@@ -91,10 +92,9 @@ export async function sendDiscordWebhook(
     }
 
     // Use our API proxy to avoid CORS issues
-    const { webhookHeaders } = await import('./webhookClient');
-    const response = await fetch('/api/discord', {
+    const response = await apiFetch('/api/discord', {
       method: 'POST',
-      headers: await webhookHeaders(),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         webhookUrl,
         context,

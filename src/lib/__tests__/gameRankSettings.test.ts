@@ -8,6 +8,10 @@ import {
 } from '../gameRankSettings';
 import type { Clan } from '../types';
 
+const baseGroup: Clan = {
+  id: 'group-id', slug: 'group', name: 'Group', created_at: '2026-11-15T00:00:00.000Z',
+};
+
 describe('gameRankSettings', () => {
   describe('normalizeGameId', () => {
     it('normalizes Star Citizen aliases to sc', () => {
@@ -85,7 +89,7 @@ describe('gameRankSettings', () => {
     });
 
     it('falls back to SC defaults when no custom ranks exist', () => {
-      const group = { sc_custom_ranks: [] } as Clan;
+      const group: Clan = { ...baseGroup, sc_custom_ranks: [] };
       const ranks = getConfiguredGameRanks(group, 'starcitizen');
       expect(ranks.length).toBeGreaterThan(0);
     });
@@ -101,7 +105,7 @@ describe('gameRankSettings', () => {
     });
 
     it('returns empty for RoR when no custom ranks configured', () => {
-      const group = { ror_custom_ranks: [] } as Clan;
+      const group: Clan = { ...baseGroup, ror_custom_ranks: [] };
       expect(getConfiguredGameRanks(group, 'ror')).toEqual([]);
     });
   });

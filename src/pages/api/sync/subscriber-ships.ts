@@ -1,11 +1,13 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { timingSafeEqual } from 'node:crypto';
 
 import {
   getCurrentMonthKey,
   getSubscriberShips,
 } from '@/games/starcitizen/config/subscriber-ships';
 import { syncSubscriberShips, type SubscriberTier } from '@/lib/subscriberShips';
-import supabaseAdmin from '@/lib/supabaseAdmin';
+import { getDataBackend } from '@/server/data/backend';
+import { runStandaloneShipMaintenance } from '@/server/groups/ship-maintenance';
 
 interface SubscriberMember {
   id: string;
@@ -32,6 +34,7 @@ interface LoanerSyncSummary {
 }
 
 async function reconcileLoaners(): Promise<LoanerSyncSummary> {
+  const { default: supabaseAdmin } = await import('@/lib/supabaseAdmin');
   const [matrixResult, pledgedResult, existingLoanersResult] = await Promise.all([
     supabaseAdmin
       .from('sc_loaner_matrix')
@@ -168,7 +171,27 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
+  if (getDataBackend() === 'postgres') {
+    if (process.env.STANDALONE_SHIP_MAINTENANCE_ENABLED !== 'true' || !process.env.CRON_SECRET) {
+      console.warn('[ships] Standalone maintenance is disabled or not configured');
+      return res.status(503).json({ success: false, error: 'Standalone ship maintenance is disabled or not configured' });
+    }
+    const supplied = Buffer.from(typeof req.headers.authorization === 'string' ? req.headers.authorization : '');
+    const expected = Buffer.from(`Bearer ${process.env.CRON_SECRET}`);
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+      return res.status(401).json({ success: false, error: 'Unauthorized' });
+    }
+    try {
+      const result = await runStandaloneShipMaintenance();
+      return res.status(result.success ? 200 : 500).json(result);
+    } catch (error) {
+      console.error('[ships] Standalone maintenance failed:', error);
+      return res.status(500).json({ success: false, error: 'Ship maintenance failed' });
+    }
+  }
+
   try {
+    const { default: supabaseAdmin } = await import('@/lib/supabaseAdmin');
     const currentMonth = getCurrentMonthKey();
     const loanerSummary = await reconcileLoaners();
 

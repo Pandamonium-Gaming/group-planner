@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { auth } from '@/auth';
+import { getDataBackend } from '@/server/data/backend';
+import { standaloneShipRequest } from '@/server/groups/ship-route';
+import { shipOverviewCharacterColumns } from '@/server/groups/ship-contract';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -20,11 +23,16 @@ function getSupabaseAdmin() {
 }
 
 export async function GET(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneShipRequest(request, 'read');
   const { searchParams } = new URL(request.url);
   const groupId = searchParams.get('group_id');
+  const gameSlug = searchParams.get('game_slug') || 'starcitizen';
 
   if (!groupId) {
     return NextResponse.json({ error: 'Missing group_id' }, { status: 400 });
+  }
+  if (gameSlug !== 'starcitizen') {
+    return NextResponse.json({ error: 'Ships require Star Citizen' }, { status: 400 });
   }
 
   const supabaseAdmin = getSupabaseAdmin();
@@ -83,23 +91,30 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const { data: membership } = await supabaseAdmin
+    const { data: membership, error: membershipError } = await supabaseAdmin
       .from('group_members')
       .select('role')
       .eq('group_id', groupId)
       .eq('user_id', userId)
       .maybeSingle();
 
-    if (!membership) {
+    if (membershipError) {
+      console.error('Error verifying ship overview membership:', membershipError);
+      return NextResponse.json({ error: 'Failed to verify membership' }, { status: 500 });
+    }
+
+    if (!membership || membership.role === 'pending') {
       return NextResponse.json({ error: 'Forbidden - not a group member' }, { status: 403 });
     }
 
     const { data: characters, error: charactersError } = await supabaseAdmin
       .from('members')
-      .select('id, group_id, user_id, discord_id, game_slug, name, race, primary_archetype, secondary_archetype, level, is_main, created_at')
+      .select(shipOverviewCharacterColumns)
       .eq('group_id', groupId)
+      .eq('game_slug', gameSlug)
       .order('is_main', { ascending: false })
-      .order('name');
+      .order('name', { ascending: true })
+      .order('id', { ascending: true });
 
     if (charactersError) {
       console.error('Error fetching characters:', charactersError);

@@ -99,12 +99,14 @@ export function EconomyTabContent({
 
       {/* Content */}
       {subTab === 'bank' && (
-        bankLoading ? (
-          <div className="text-center py-8 text-slate-400">{t('common.loading')}</div>
-        ) : bankError ? (
+        <>
+        {bankError && (
           <p role="alert" className="rounded-lg border border-red-800 bg-red-900/20 p-4 text-red-400">
             {t('common.error')}: {bankError}
           </p>
+        )}
+        {bankLoading ? (
+          <div className="text-center py-8 text-slate-400">{t('common.loading')}</div>
         ) : bank ? (
           <GuildBankView
             bank={bank}
@@ -117,7 +119,7 @@ export function EconomyTabContent({
             onWithdrawGold={canWithdraw ? (amount, notes) => adjustGold(-amount, notes) : undefined}
             isOfficer={isOfficer}
           />
-        ) : (
+        ) : !bankError ? (
           <div className="bg-slate-800/50 rounded-xl p-8 text-center">
             <Coins className="w-12 h-12 text-slate-600 mx-auto mb-3" />
             <h3 className="text-lg font-medium text-slate-300 mb-2">
@@ -137,7 +139,8 @@ export function EconomyTabContent({
             )}
             {initializeError && <p role="alert" className="mt-4 text-sm text-red-400">{initializeError}</p>}
           </div>
-        )
+        ) : null}
+        </>
       )}
 
       {gameSlug === 'aoc' && subTab === 'freeholds' && (

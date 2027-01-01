@@ -16,6 +16,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 
 interface SiegeRosterViewProps {
   siege: SiegeEventWithRoster;
+  timezone: string;
   characters: CharacterWithProfessions[]; // User's characters for signup
   onSignUp?: (role: SiegeRole, characterId: string) => void;
   onWithdraw?: (characterId: string) => void;
@@ -28,6 +29,7 @@ const SIEGE_ROLES: SiegeRole[] = ['frontline', 'ranged', 'healer', 'siege_operat
 
 export function SiegeRosterView({
   siege,
+  timezone,
   characters,
   onSignUp,
   onWithdraw,
@@ -112,7 +114,7 @@ export function SiegeRosterView({
             <div className="flex items-center gap-1 text-slate-300">
               <Calendar className="w-4 h-4" />
               <span className="text-sm">
-                {startsAt.toLocaleDateString('en-GB', { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })} {startsAt.toLocaleTimeString('en-GB', { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, hour: '2-digit', minute: '2-digit' })}
+                {startsAt.toLocaleDateString('en-GB', { timeZone: timezone })} {startsAt.toLocaleTimeString('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit' })}
               </span>
             </div>
           </div>

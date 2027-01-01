@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useGameLayoutContext } from '@/contexts/GameLayoutContext';
@@ -13,6 +13,7 @@ import { getGroupBySlug } from '@/lib/auth';
 import type { GroupRole } from '@/lib/permissions';
 import { ArrowLeft } from 'lucide-react';
 import { getConfiguredGameRanks, isGameRankEnabled } from '@/lib/gameRankSettings';
+import { getClientAuthStack } from '@/lib/authStack';
 
 export default function SettingsPage() {
   const { group, groupSlug, gameSlug, userId, hasPermission, membership, refreshGroupData, refreshMembership } = useGameLayoutContext();
@@ -26,6 +27,8 @@ export default function SettingsPage() {
   } = useGroupMembership(group?.id || null, userId, gameSlug);
 
   const canEditSettings = hasPermission('settings_edit');
+  const canEditRanks = getClientAuthStack() === 'v2' ? hasPermission('settings_edit_roles') : canEditSettings;
+  const canManageRecruitment = getClientAuthStack() === 'v2' ? hasPermission('recruitment_manage') : canEditSettings;
 
   const [_guildIconUrl, _setGuildIconUrl] = useState(group?.group_icon_url || '');
   const prevIconUrlRef = useRef<string | undefined>(group?.group_icon_url);
@@ -88,7 +91,7 @@ export default function SettingsPage() {
       )}
 
       {/* Game-Specific Rank Settings */}
-      {canEditSettings && group && (
+      {canEditRanks && group && (
         <GameRankSettings
           groupId={group.id}
           gameSlug={gameSlug}
@@ -124,7 +127,7 @@ export default function SettingsPage() {
       )}
 
       {/* Game-Specific Recruitment Settings */}
-      {canEditSettings && group && (
+      {canManageRecruitment && group && (
         <GameRecruitmentSettings groupId={group.id} gameSlug={gameSlug} />
       )}
     </div>

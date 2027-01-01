@@ -12,6 +12,9 @@ jest.mock('next/server', () => {
 });
 jest.mock('@/auth', () => ({ auth: jest.fn() }));
 jest.mock('@supabase/supabase-js', () => ({ createClient: jest.fn() }));
+jest.mock('@/server/groups/character-transfer-service', () => ({
+  exportStandaloneCharacterTransfer: jest.fn(), importStandaloneCharacterTransfer: jest.fn(),
+}));
 
 const { auth } = jest.requireMock('@/auth') as { auth: jest.Mock };
 const { createClient } = jest.requireMock('@supabase/supabase-js') as { createClient: jest.Mock };

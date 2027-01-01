@@ -14,6 +14,7 @@ import { DKPLeaderboard } from '@/components/views/DKPLeaderboard';
 import { LootHistoryView } from '@/components/views/LootHistoryView';
 import { NodeDistributionView } from '@/components/views/NodeDistributionView';
 import { CharacterWithProfessions } from '@/lib/types';
+import { useViewerTimezone } from '@/hooks/useViewerTimezone';
 
 type SiegeSubTab = 'roster' | 'nodes' | 'dkp' | 'loot';
 
@@ -25,6 +26,7 @@ interface SiegeTabContentProps {
 
 export function SiegeTabContent({ groupId, characters, userId }: SiegeTabContentProps) {
   const { t } = useLanguage();
+  const timezone = useViewerTimezone();
   const { hasPermission } = usePermissions(groupId);
   const [subTab, setSubTab] = useState<SiegeSubTab>('roster');
   const [showEventForm, setShowEventForm] = useState(false);
@@ -41,6 +43,7 @@ export function SiegeTabContent({ groupId, characters, userId }: SiegeTabContent
     leaderboard,
     lootHistory,
     loading: lootLoading,
+    error: lootError,
     distributeLoot,
   } = useLootSystem(groupId);
 
@@ -102,7 +105,13 @@ export function SiegeTabContent({ groupId, characters, userId }: SiegeTabContent
       </div>
 
       {/* Content */}
-      {subTab === 'roster' && (
+      {lootError && (subTab === 'dkp' || subTab === 'loot') && (
+        <p className="text-sm text-red-400" role="alert">{lootError}</p>
+      )}
+      {subTab === 'roster' && !timezone && (
+        <p role="alert" className="text-red-400">{t('event.timezoneUnavailable')}</p>
+      )}
+      {subTab === 'roster' && timezone && (
         <div className="space-y-4">
           {loading ? (
             <Skeleton className="h-12 w-full" />
@@ -120,6 +129,7 @@ export function SiegeTabContent({ groupId, characters, userId }: SiegeTabContent
           ) : upcomingEvent ? (
             <SiegeRosterView
               siege={upcomingEvent}
+              timezone={timezone}
               characters={characters}
               onSignUp={handleSignUp}
               onWithdraw={handleWithdraw}
@@ -138,6 +148,7 @@ export function SiegeTabContent({ groupId, characters, userId }: SiegeTabContent
 
           {showEventForm && (
             <SiegeEventForm
+              timezone={timezone}
               onSubmit={async (data) => {
                 await createSiege(data);
                 setShowEventForm(false);
@@ -180,4 +191,3 @@ export function SiegeTabContent({ groupId, characters, userId }: SiegeTabContent
     </div>
   );
 }
-

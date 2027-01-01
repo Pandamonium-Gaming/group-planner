@@ -57,7 +57,7 @@ export function AnonymousGuestForm({ eventId, gameSlug, onSuccess }: AnonymousGu
       if ('error' in result) {
         error(result.error || 'Unknown error occurred');
       } else {
-        success(`${formData.guestName} has been registered for the event!`);
+        success(result.data?.status === 'waitlisted' ? t('eventWaitlist.joined') : `${formData.guestName} has been registered for the event!`);
         setFormData({ guestName: '', guestEmail: '', classId: '', role: 'ranged_dps' });
         setIsOpen(false);
         onSuccess();

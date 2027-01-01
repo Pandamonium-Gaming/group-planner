@@ -1,9 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { X, Swords, Castle } from 'lucide-react';
 import { SiegeType, SiegeRole, SIEGE_TYPE_CONFIG, SIEGE_ROLE_CONFIG } from '@/lib/types';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { localToUTC, utcToLocal } from '@/lib/events';
+import { Temporal } from '@js-temporal/polyfill';
 
 interface SiegeEventFormData {
   title: string;
@@ -25,6 +27,7 @@ interface SiegeEventFormProps {
   onSubmit: (data: SiegeEventFormData) => Promise<void>;
   onCancel: () => void;
   isEditing?: boolean;
+  timezone?: string;
 }
 
 const SIEGE_TYPES: SiegeType[] = ['castle_attack', 'castle_defense', 'node_attack', 'node_defense'];
@@ -45,22 +48,20 @@ export function SiegeEventForm({
   onSubmit,
   onCancel,
   isEditing = false,
+  timezone = 'UTC',
 }: SiegeEventFormProps) {
   const { t } = useLanguage();
   
   // Default date to tomorrow at 8 PM
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  tomorrow.setHours(20, 0, 0, 0);
-  const defaultDate = tomorrow.toISOString().slice(0, 16);
+  const defaultDate = `${Temporal.Now.plainDateISO(timezone).add({ days: 1 })}T20:00`;
 
   const [formData, setFormData] = useState<SiegeEventFormData>({
     title: initialData?.title || '',
     description: initialData?.description || '',
     siege_type: initialData?.siege_type || 'castle_attack',
     target_name: initialData?.target_name || '',
-    starts_at: initialData?.starts_at?.slice(0, 16) || defaultDate,
-    declaration_ends_at: initialData?.declaration_ends_at?.slice(0, 16) || '',
+    starts_at: initialData?.starts_at ? utcToLocal(initialData.starts_at, timezone) : defaultDate,
+    declaration_ends_at: initialData?.declaration_ends_at ? utcToLocal(initialData.declaration_ends_at, timezone) : '',
     frontline_needed: initialData?.frontline_needed ?? DEFAULT_ROLES.frontline,
     ranged_needed: initialData?.ranged_needed ?? DEFAULT_ROLES.ranged,
     healer_needed: initialData?.healer_needed ?? DEFAULT_ROLES.healer,
@@ -90,7 +91,20 @@ export function SiegeEventForm({
     setError(null);
 
     try {
-      await onSubmit(formData);
+      const eventTime = (value: string, original?: string) => {
+        try {
+          return localToUTC(value, timezone, original);
+        } catch (error) {
+          if (error instanceof RangeError) throw new Error(t('event.invalidLocalTime'));
+          throw error;
+        }
+      };
+      await onSubmit({
+        ...formData,
+        starts_at: eventTime(formData.starts_at, initialData?.starts_at),
+        declaration_ends_at: formData.declaration_ends_at
+          ? eventTime(formData.declaration_ends_at, initialData?.declaration_ends_at) : '',
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : t('common.error'));
     } finally {
@@ -186,6 +200,7 @@ export function SiegeEventForm({
           </div>
 
           {/* Start Date/Time */}
+          <p className="text-xs text-slate-400">{t('event.timesInTimezone', { timezone })}</p>
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label htmlFor="siege-starts-at" className="block text-sm font-medium text-slate-300 mb-2">

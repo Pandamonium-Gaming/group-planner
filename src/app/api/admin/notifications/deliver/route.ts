@@ -1,11 +1,17 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { processAdminNotifications } from '@/server/admin-discord';
+import { processAdminNotifications, processStandaloneAdminNotifications } from '@/server/admin-discord';
+import { getDataBackend } from '@/server/data/backend';
 
 export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
+  const backend = getDataBackend();
+  if (backend === 'postgres' && process.env.STANDALONE_ADMIN_NOTIFICATIONS_ENABLED !== 'true') {
+    console.warn('[admin-discord] Standalone notification delivery is disabled');
+    return NextResponse.json({ error: 'Notification delivery is disabled' }, { status: 503 });
+  }
   const secret = process.env.CRON_SECRET;
   if (!secret) {
     console.error('[admin-discord] CRON_SECRET is not configured');
@@ -16,11 +22,16 @@ export async function GET(request: NextRequest) {
   if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return NextResponse.json({ error: 'Server missing database credentials' }, { status: 503 });
   try {
-    const result = await processAdminNotifications(createClient(url, key));
+    let result: { processed: number; sent: number };
+    if (backend === 'postgres') {
+      result = await processStandaloneAdminNotifications();
+    } else {
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!url || !key) return NextResponse.json({ error: 'Server missing database credentials' }, { status: 503 });
+      result = await processAdminNotifications(createClient(url, key));
+    }
     return NextResponse.json(result);
   } catch {
     console.error('[admin-discord] Worker failed; inspect queue for uncertain deliveries');

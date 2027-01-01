@@ -19,6 +19,7 @@ jest.mock('@/lib/authStack', () => ({
 
 jest.mock('@/server/users/user-profile-repository', () => ({
   findOrCreateUserProfileById: jest.fn(),
+  updateUserProfileById: jest.fn(),
 }));
 
 jest.mock('@supabase/supabase-js', () => ({
@@ -122,8 +123,9 @@ describe('GET /api/me/profile', () => {
           data: {
             user: {
               id: 'legacy-user-1',
+              identities: [{ provider: 'discord', identity_data: { sub: 'discord-legacy-1' } }],
               user_metadata: {
-                provider_id: 'discord-legacy-1',
+                provider_id: 'untrusted-metadata',
                 full_name: 'Legacy Name',
                 avatar_url: 'https://cdn.example/avatar.png',
               },

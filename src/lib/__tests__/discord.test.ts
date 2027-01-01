@@ -1,10 +1,9 @@
 import { notifyNewEvent, sendDiscordWebhook } from '../discord';
 import type { Event } from '../events';
-import { postEventNotification, webhookHeaders } from '../webhookClient';
+import { postEventNotification } from '../webhookClient';
 
 jest.mock('../webhookClient', () => ({
   postEventNotification: jest.fn(),
-  webhookHeaders: jest.fn(),
 }));
 
 const fetchMock = jest.fn();
@@ -12,7 +11,6 @@ beforeEach(() => {
   jest.clearAllMocks();
   global.fetch = fetchMock;
   jest.mocked(postEventNotification).mockResolvedValue({ success: true });
-  jest.mocked(webhookHeaders).mockResolvedValue({ 'Content-Type': 'application/json' });
 });
 
 it.each(['event', 'repost'] as const)('routes legacy %s helpers through saved-event authorization, not the generic proxy', async kind => {
@@ -46,9 +44,8 @@ it('keeps webhook tests on the authenticated proxy with their group context', as
   const context = { groupId: 'group-1', kind: 'test' } as const;
   expect(await sendDiscordWebhook(webhook, { content: 'Test' }, context)).toEqual({ success: true });
   expect(postEventNotification).not.toHaveBeenCalled();
-  expect(fetchMock).toHaveBeenCalledWith('/api/discord', expect.objectContaining({
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-  }));
+  expect(fetchMock).toHaveBeenCalledWith('/api/discord', expect.objectContaining({ method: 'POST' }));
+  expect(new Headers(fetchMock.mock.calls[0][1].headers).get('Content-Type')).toBe('application/json');
   expect(JSON.parse(fetchMock.mock.calls[0][1].body).context).toEqual(context);
 });
 

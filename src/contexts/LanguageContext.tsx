@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import defaultTranslations from '../../public/locales/en-GB.json';
 
 type Language = 'en-GB' | 'es' | 'nl';
 
@@ -55,7 +56,7 @@ function interpolate(str: string, params?: Record<string, string | number>): str
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<Language>('en-GB');
-  const [translations, setTranslations] = useState<Translations>({});
+  const [translations, setTranslations] = useState<Translations>(defaultTranslations);
   const [isLoading, setIsLoading] = useState(true);
 
   // Load translations for a language

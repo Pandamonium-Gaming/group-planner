@@ -2,8 +2,20 @@
 // Event Types and Helpers
 // =====================================================
 
+import { GAMES } from '@/lib/games';
+import { Temporal } from '@js-temporal/polyfill';
+
 export type EventType = 'raid' | 'siege' | 'gathering' | 'social' | 'farming_glint' | 'farming_materials' | 'farming_gear' | 'farming_other' | 'other' | 'missions' | 'salvaging' | 'pirating' | 'bounty_hunting' | 'dungeon' | 'leveling' | 'world_pvp' | 'battleground_pvp' | 'arena_pvp';
-export type RsvpStatus = 'attending' | 'maybe' | 'declined';
+export type RsvpStatus = 'attending' | 'maybe' | 'declined' | 'waitlisted';
+
+export function normalizeEventGameSlug(value: unknown): string | null {
+  const slug = value === 'sc' || value === 'star-citizen' ? 'starcitizen' : value;
+  return typeof slug === 'string' && Object.hasOwn(GAMES, slug) ? slug : null;
+}
+
+export function eventGameAliases(game: string): string[] {
+  return game === 'starcitizen' ? ['starcitizen', 'star-citizen', 'sc'] : [game];
+}
 
 // Event type display config
 export const EVENT_TYPES: Record<EventType, { 
@@ -106,6 +118,7 @@ export const RSVP_STATUSES: Record<RsvpStatus, {
   attending: { name: 'Attending', icon: '✅', color: '#22c55e' },
   maybe: { name: 'Maybe', icon: '❓', color: '#eab308' },
   declined: { name: 'Declined', icon: '❌', color: '#ef4444' },
+  waitlisted: { name: 'Waitlisted', icon: '⏳', color: '#f59e0b' },
 };
 
 // Role type for events and parties
@@ -124,6 +137,15 @@ export const EVENT_ROLES: Record<EventRole, {
   ranged_dps: { name: 'Ranged DPS', icon: '🏹', color: '#ef4444' },
   melee_dps: { name: 'Melee DPS', icon: '⚔️', color: '#f97316' },
 };
+
+export const PUBLIC_EVENT_RSVP_SELECT = `
+  id, event_id, user_id, character_id, status, responded_at, role,
+  character:members(id, name, primary_archetype, secondary_archetype, ror_class, wow_class, wow_main_spec),
+  user:users(id, display_name)
+`;
+
+export const EVENT_GUEST_RSVP_SELECT =
+  'id, event_id, allied_group_id, guest_name, class_id, role, status, created_at, updated_at';
 
 export const EVENT_ROLE_FIELDS = {
   tank: { min: 'tanks_min', max: 'tanks_max' },
@@ -229,6 +251,7 @@ export interface EventRsvp {
   role: EventRole | null;
   note: string | null;
   responded_at: string;
+  waitlisted_at?: string | null;
   character?: EventCharacter | null;
   user?: {
     id: string;
@@ -245,7 +268,8 @@ export interface GuestEventRsvp {
   // Game registry ID; legacy UUID values remain readable but have no class mapping.
   class_id: string | null;
   role: EventRole;
-  status: 'attending' | 'maybe' | 'declined';
+  status: RsvpStatus;
+  waitlisted_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -257,6 +281,7 @@ export interface EventWithRsvps extends Event {
     attending: number;
     maybe: number;
     declined: number;
+    waitlisted?: number;
   };
   role_counts: {
     tank: { attending: number; maybe: number };
@@ -277,6 +302,19 @@ export interface Announcement {
   is_pinned: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export function withEventRoster(
+  event: Event & { event_rsvps?: EventRsvp[]; guest_event_rsvps?: GuestEventRsvp[] },
+  userId?: string | null,
+): EventWithRsvps {
+  const rsvps = event.event_rsvps || [];
+  const guests = event.guest_event_rsvps || [];
+  const all = [...rsvps, ...guests.map(guest => ({ ...guest, status: guest.status || 'attending' }))];
+  const count = (status: RsvpStatus) => all.filter(row => row.status === status).length;
+  return { ...event, rsvps, guest_rsvps: guests, user_rsvp: rsvps.find(row => row.user_id === userId) ?? null,
+    rsvp_counts: { attending: count('attending'), maybe: count('maybe'), declined: count('declined'), waitlisted: count('waitlisted') },
+    role_counts: countEventRoles(rsvps, guests.map(guest => ({ ...guest, status: guest.status || 'attending' })), event.game_slug) };
 }
 
 // Common timezones for selection
@@ -386,19 +424,19 @@ export function getRelativeTime(isoDate: string): string {
 /**
  * Convert local datetime-local input value to ISO with timezone
  */
-export function localToUTC(localDatetime: string, timezone: string): string {
-  // Parse the local datetime
-  const date = new Date(localDatetime);
-  return date.toISOString();
+export function localToUTC(localDatetime: string, timezone: string, original?: string | null): string {
+  if (original && utcToLocal(original, timezone) === localDatetime) return original;
+  return Temporal.PlainDateTime.from(localDatetime)
+    .toZonedDateTime(timezone, { disambiguation: 'reject' })
+    .toInstant().toString();
 }
 
 /**
  * Convert ISO date to datetime-local input value
  */
-export function utcToLocal(isoDate: string): string {
-  const date = new Date(isoDate);
-  // Format as YYYY-MM-DDTHH:mm for datetime-local input
-  return date.toISOString().slice(0, 16);
+export function utcToLocal(isoDate: string, timezone: string): string {
+  return Temporal.Instant.from(isoDate).toZonedDateTimeISO(timezone)
+    .toPlainDateTime().toString({ smallestUnit: 'minute' });
 }
 /**
  * Get event types for a specific game

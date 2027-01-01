@@ -1,13 +1,15 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Calendar, Users } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useToast } from '@/contexts/ToastContext';
-import { Event, EventRsvp, GuestEventRsvp, EventWithRsvps, countEventRoles } from '@/lib/events';
+import { Event, EventRsvp, GuestEventRsvp, EventWithRsvps, withEventRoster } from '@/lib/events';
 import { EventCard } from '@/components/views/EventCard';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { useViewerTimezone } from '@/hooks/useViewerTimezone';
+import { usePublicEventRsvp } from '@/hooks/usePublicEventRsvp';
 
 interface EventWithClanInfo extends EventWithRsvps {
   clan?: {
@@ -19,6 +21,8 @@ interface EventWithClanInfo extends EventWithRsvps {
 
 export function PublicEventsView() {
   const { t } = useLanguage();
+  const timezone = useViewerTimezone();
+  const { userId, rsvp } = usePublicEventRsvp();
   const { error: showError } = useToast();
   const [events, setEvents] = useState<EventWithClanInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,28 +44,13 @@ export function PublicEventsView() {
           clan?: EventWithClanInfo['clan'];
         }>;
       };
-      const data = payload.events || [];
+      if (!Array.isArray(payload.events)) throw new Error('Invalid public event response');
+      const data = payload.events;
 
-      // Compute rsvp_counts and role_counts for each event
-      const eventsWithCounts = (data || []).map(event => {
-        const rsvps = event.event_rsvps || [];
-        const guestRsvps = event.guest_event_rsvps || [];
-        return {
-          ...event,
-          rsvps,
-          guest_rsvps: guestRsvps,
-          rsvp_counts: {
-            attending: rsvps.filter(r => r.status === 'attending').length + guestRsvps.filter(g => g.status === 'attending').length,
-            maybe: rsvps.filter(r => r.status === 'maybe').length + guestRsvps.filter(g => g.status === 'maybe').length,
-            declined: rsvps.filter(r => r.status === 'declined').length + guestRsvps.filter(g => g.status === 'declined').length,
-          },
-          role_counts: countEventRoles(rsvps, guestRsvps, event.game_slug),
-        };
-      });
-
-      setEvents(eventsWithCounts);
+      setEvents(data.map(event => ({ ...event, ...withEventRoster(event) })));
     } catch (err) {
       console.error('Error fetching public events:', err);
+      setEvents([]);
       showError('Failed to load events');
     } finally {
       setLoading(false);
@@ -86,6 +75,10 @@ export function PublicEventsView() {
     acc[groupName].events.push(event);
     return acc;
   }, {} as Record<string, { slug: string; events: EventWithClanInfo[] }>);
+
+  if (!timezone) {
+    return <p role="alert" className="text-red-400">{t('event.timezoneUnavailable')}</p>;
+  }
 
   if (loading) {
     return (
@@ -151,20 +144,26 @@ export function PublicEventsView() {
 
           {/* Events list */}
           <div className="p-4 space-y-3">
-            {clanEvents.map((event) => (
-              <EventCard
-                key={event.id}
-                event={event}
-                timezone="UTC"
-                groupId={event.group_id}
-                userId="" // Anonymous user
-                characters={[]}
-                onRsvp={() => {
-                  // Public events don't support member RSVP, only guest signup
-                }}
-                isPublicView={true}
-              />
-            ))}
+            {clanEvents.map((event) => {
+              const viewerEvent = { ...event, user_rsvp: event.rsvps.find(row => row.user_id === userId) ?? null };
+              return (
+                <EventCard
+                  key={event.id}
+                  event={viewerEvent}
+                  timezone={timezone}
+                  groupId={event.group_id}
+                  userId={userId}
+                  characters={[]}
+                  onRsvp={async (status, role) => {
+                    const saved = await rsvp(viewerEvent, status, role);
+                    await fetchPublicEvents();
+                    return saved;
+                  }}
+                  isPublicView={true}
+                  onGuestSignup={fetchPublicEvents}
+                />
+              );
+            })}
           </div>
         </div>
       ))}

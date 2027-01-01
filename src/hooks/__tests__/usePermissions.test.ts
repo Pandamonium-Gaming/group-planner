@@ -36,7 +36,20 @@ describe('usePermissions Hook', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    global.fetch = jest.fn();
+    global.fetch = jest.fn().mockImplementation(async () => {
+      const membershipMocks = (useGroupMembership as jest.Mock).mock;
+      const membership = membershipMocks.results[membershipMocks.results.length - 1]?.value?.membership;
+      const role = membership?.role ?? null;
+      const permissions = role
+        ? Object.keys(permissionsLib.PERMISSIONS).filter(permission =>
+            permissionsLib.roleHasPermission(role, permission))
+        : [];
+      return {
+        ok: true,
+        status: 200,
+        json: jest.fn().mockResolvedValue({ role, permissions }),
+      };
+    });
     process.env.NEXT_PUBLIC_AUTH_STACK = 'v1';
 
     jest.mocked(supabase).auth.getSession = jest.fn().mockResolvedValue({
@@ -174,19 +187,8 @@ describe('usePermissions Hook', () => {
   describe('Custom Permission Overrides', () => {
     it('should fetch and apply custom permission overrides', async () => {
       const mockResponse = {
-        permissions: [
-          {
-            id: 'perm-1',
-            role: 'member',
-            characters_create: false, // Override: member cannot create characters
-            characters_edit_own: true,
-            guild_bank_deposit: true,
-            guild_bank_withdraw: false,
-            clan_id: 'group-123',
-            created_at: '2024-01-01T00:00:00Z',
-            updated_at: '2024-01-01T00:00:00Z',
-          },
-        ],
+        role: 'member',
+        permissions: ['characters_edit_own', 'guild_bank_deposit'],
       };
 
       global.fetch = jest.fn().mockResolvedValue({
@@ -253,29 +255,28 @@ describe('usePermissions Hook', () => {
       consoleSpy.mockRestore();
     });
 
-    it('should handle missing session gracefully', async () => {
-      const mockGetSession = jest.fn().mockResolvedValue({
-        data: { session: null },
+    it('should request the server snapshot without requiring a client Supabase session', async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          role: 'member',
+          permissions: ['characters_create'],
+        }),
       });
-
-      jest.mocked(supabase).auth.getSession = mockGetSession;
-
-      global.fetch = jest.fn();
 
       const { result } = renderHook(() => usePermissions('group-123'));
 
-      await waitFor(() => {
-        expect(mockGetSession).toHaveBeenCalled();
-      });
+      await waitFor(() => expect(result.current.loading).toBe(false));
 
-      // Should not call API
-      expect(global.fetch).not.toHaveBeenCalled();
-      // Should use defaults
+      expect(global.fetch).toHaveBeenCalledWith(
+        '/api/groups/group-123/permissions',
+        expect.objectContaining({ credentials: 'include', cache: 'no-store' })
+      );
       expect(result.current.hasPermission('characters_create')).toBe(true);
     });
 
-    it('should not set customPermissions if API response is empty', async () => {
-      const mockResponse = { permissions: null };
+    it('should apply an empty effective permission list', async () => {
+      const mockResponse = { role: 'pending', permissions: [] };
 
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
@@ -294,7 +295,8 @@ describe('usePermissions Hook', () => {
         expect(result.current.loading).toBe(false);
       });
 
-      expect(result.current.rolePermissions).toBeNull();
+      expect(result.current.rolePermissions).not.toBeNull();
+      expect(result.current.hasPermission('characters_create')).toBe(false);
     });
 
     it('should send correct authorization header', async () => {
@@ -316,11 +318,10 @@ describe('usePermissions Hook', () => {
       });
 
       expect(global.fetch).toHaveBeenCalledWith(
-        expect.stringContaining('group_id=group-123'),
+        '/api/groups/group-123/permissions',
         expect.objectContaining({
-          headers: {
-            Authorization: 'Bearer token-123',
-          },
+          credentials: 'include',
+          cache: 'no-store',
         })
       );
     });

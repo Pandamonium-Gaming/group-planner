@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { Hammer, Search, Heart, Copy, Eye, Plus, ExternalLink } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useArchiveStatus } from '@/contexts/ArchiveStatusContext';
@@ -27,6 +27,7 @@ export function BuildLibrary({
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [archetypeFilter, setArchetypeFilter] = useState<string>('all');
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [operationError, setOperationError] = useState<string | null>(null);
   
   // Form state
   const [formPrimary, setFormPrimary] = useState('');
@@ -60,18 +61,31 @@ export function BuildLibrary({
 
   const handleLike = async (buildId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    await onLike(buildId);
+    setOperationError(null);
+    try {
+      await onLike(buildId);
+    } catch (error) {
+      console.error('Failed to like build:', error);
+      setOperationError(error instanceof Error ? error.message : t('common.error'));
+    }
   };
 
   const handleCopy = async (buildId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    await onCopy(buildId);
+    setOperationError(null);
+    try {
+      await onCopy(buildId);
+    } catch (error) {
+      console.error('Failed to copy build:', error);
+      setOperationError(error instanceof Error ? error.message : t('common.error'));
+    }
   };
 
   const handleCreateSubmit = async () => {
     if (!formPrimary || !formName.trim()) return;
     
     setIsSubmitting(true);
+    setOperationError(null);
     try {
       await onCreateBuild({
         name: formName.trim(),
@@ -88,6 +102,9 @@ export function BuildLibrary({
       setFormName('');
       setFormDescription('');
       setShowCreateForm(false);
+    } catch (error) {
+      console.error('Failed to create build:', error);
+      setOperationError(error instanceof Error ? error.message : t('common.error'));
     } finally {
       setIsSubmitting(false);
     }
@@ -100,6 +117,7 @@ export function BuildLibrary({
 
   return (
     <div className="space-y-4">
+      {operationError && <div role="alert" className="text-red-400">{operationError}</div>}
       {/* Header */}
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold text-white flex items-center gap-2">
@@ -342,6 +360,7 @@ export function BuildLibrary({
                       {build.views_count}
                     </span>
                     <button
+                      aria-label={t('builds.likeBuild')}
                       onClick={(e) => handleLike(build.id, e)}
                       className={`flex items-center gap-1 transition-colors ${
                         build.is_liked ? 'text-red-400' : 'hover:text-red-400'
@@ -372,4 +391,3 @@ export function BuildLibrary({
     </div>
   );
 }
-

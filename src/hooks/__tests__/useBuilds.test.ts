@@ -17,10 +17,10 @@ jest.mock('@/lib/supabase', () => ({
     },
   },
 }));
+jest.mock('@/lib/apiFetch', () => ({ apiFetch: (...args: Parameters<typeof fetch>) => global.fetch(...args) }));
 
-import { supabase } from '@/lib/supabase';
-
-const mockSupabase = jest.mocked(supabase);
+const { supabase: mockSupabase } = jest.requireMock<{ supabase: { from: jest.Mock } }>('@/lib/supabase');
+const originalFetch = global.fetch;
 
 const mockBuilds = [
   {
@@ -70,6 +70,21 @@ const mockBuilds = [
 describe('useBuilds Hook - Phase 2 Sprint 5', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    global.fetch = jest.fn().mockImplementation(async (_url, init) => {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { action?: string };
+        return {
+          ok: true,
+          json: async () => body.action === 'create'
+            ? { build: { id: 'build-new', name: 'New Build' } }
+            : { success: true },
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({ builds: mockBuilds, current_user_id: 'user-1', comments: [] }),
+      };
+    });
 
     mockSupabase.from.mockImplementation(() => ({
       select: jest.fn().mockReturnThis(),
@@ -82,6 +97,10 @@ describe('useBuilds Hook - Phase 2 Sprint 5', () => {
       delete: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue({ data: null, error: null }),
     }) as any);
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
   });
 
   describe('Hook Initialization & Loading State', () => {
@@ -218,10 +237,15 @@ describe('useBuilds Hook - Phase 2 Sprint 5', () => {
         expect(result.current.loading).toBe(false);
       });
 
-      expect(result.current.myBuilds).toHaveLength(3); // Private or created by user
+      expect(result.current.myBuilds).toHaveLength(2); // Builds created by the current user
     });
 
     it('handles fetch error gracefully', async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false,
+        status: 500,
+        json: async () => ({ error: 'Database error' }),
+      });
       const errorMsg = 'Database error';
       mockSupabase.from.mockReturnValue({
         select: jest.fn().mockReturnThis(),
@@ -237,7 +261,7 @@ describe('useBuilds Hook - Phase 2 Sprint 5', () => {
         expect(result.current.loading).toBe(false);
       });
 
-      expect(result.current.error).toBeTruthy();
+      expect(result.current.error).toBe(errorMsg);
       expect(result.current.builds).toEqual([]);
     });
   });
@@ -288,21 +312,16 @@ describe('useBuilds Hook - Phase 2 Sprint 5', () => {
       });
 
       expect(buildId).toBe('build-new');
-      expect(insertQuery.insert).toHaveBeenCalled();
+      expect(JSON.parse((global.fetch as jest.Mock).mock.calls.find(([, init]) => init?.method === 'POST')?.[1].body as string))
+        .toMatchObject({ action: 'create', data: { name: 'New Build' } });
     });
 
     it('throws error if not authenticated', async () => {
-      // Restore and set up auth failure
-      supabase.auth.getSession
-        .mockResolvedValueOnce({
-          data: { session: null },
-          error: null,
-        })
-        .mockResolvedValueOnce({
-          data: { session: null },
-          error: null,
-        });
-
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        json: async () => ({ error: 'Not authenticated' }),
+      });
       const buildsQuery = {
         select: jest.fn().mockReturnThis(),
         order: jest.fn().mockReturnThis(),
@@ -425,6 +444,9 @@ describe('useBuilds Hook - Phase 2 Sprint 5', () => {
     });
 
     it('throws error if build not found for copy', async () => {
+      global.fetch = jest.fn().mockImplementation(async (_url, init) => init?.method === 'POST'
+        ? { ok: false, status: 404, json: async () => ({ error: 'Build not found' }) }
+        : { ok: true, json: async () => ({ builds: [], current_user_id: 'user-1' }) });
       const buildsQuery = {
         select: jest.fn().mockReturnThis(),
         order: jest.fn().mockReturnThis(),
@@ -546,13 +568,13 @@ describe('useBuilds Hook - Phase 2 Sprint 5', () => {
         expect(result.current.loading).toBe(false);
       });
 
-      const initialCallCount = mockSupabase.from.mock.calls.length;
+      const initialCallCount = (global.fetch as jest.Mock).mock.calls.length;
 
       await act(async () => {
         await result.current.refresh();
       });
 
-      expect(mockSupabase.from.mock.calls.length).toBeGreaterThan(initialCallCount);
+      expect((global.fetch as jest.Mock).mock.calls.length).toBeGreaterThan(initialCallCount);
     });
   });
 });

@@ -1,9 +1,12 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { apiFetch } from '@/lib/apiFetch';
 import { CharacterTransferControls } from '../CharacterTransferControls';
 
 jest.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (key: string) => key }) }));
-jest.mock('@/lib/authStack', () => ({ getClientAuthStack: () => 'v2' }));
+jest.mock('@/lib/apiFetch', () => ({ apiFetch: jest.fn() }));
+
+const mockApiFetch = jest.mocked(apiFetch);
 
 const file = () => {
   const input = new File(['{}'], 'characters.json', { type: 'application/json' });
@@ -11,7 +14,13 @@ const file = () => {
   return input;
 };
 const originalFetch = global.fetch;
-afterEach(() => { global.fetch = originalFetch; });
+beforeEach(() => {
+  mockApiFetch.mockImplementation((input, init) => global.fetch(input, init));
+});
+afterEach(() => {
+  global.fetch = originalFetch;
+  jest.clearAllMocks();
+});
 
 it('shows unresolved owners and requires explicit confirmation after preview', async () => {
   const imported = jest.fn().mockResolvedValue(undefined);
@@ -31,6 +40,13 @@ it('shows unresolved owners and requires explicit confirmation after preview', a
   fireEvent.change(screen.getByLabelText('characterTransfer.confirmation'), { target: { value: 'IMPORT' } });
   fireEvent.click(screen.getByText('characterTransfer.confirm'));
   await waitFor(() => expect(imported).toHaveBeenCalledTimes(1));
+  expect(mockApiFetch).toHaveBeenCalledTimes(2);
+  expect(mockApiFetch).toHaveBeenNthCalledWith(1, expect.stringContaining('/api/group/character-transfer?'), expect.objectContaining({
+    method: 'POST',
+  }));
+  expect(mockApiFetch).toHaveBeenNthCalledWith(2, expect.stringContaining('/api/group/character-transfer?'), expect.objectContaining({
+    method: 'POST',
+  }));
   expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
     document: {}, token: 'preview-token', apply: true, confirmation: 'IMPORT',
   });

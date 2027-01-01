@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { webhookHeaders } from '@/lib/webhookClient';
+import { apiFetch } from '@/lib/apiFetch';
 import { ADMIN_NOTIFICATION_KINDS, SITE_NOTIFICATION_KINDS, type AdminRoleMentions, type AdminCategorySettings } from '@/lib/adminNotifications';
 
 interface AdminLog {
@@ -53,8 +53,8 @@ export function AdminDiscordSettings({ groupId, siteWide = false }: { groupId?: 
       setErrorCode(null);
       setDenied(false);
       try {
-        const response = await fetch(`${endpoint}?group_id=${encodeURIComponent(groupId || '')}&page=${page}`, {
-          credentials: 'include', cache: 'no-store', headers: await webhookHeaders(),
+        const response = await apiFetch(`${endpoint}?group_id=${encodeURIComponent(groupId || '')}&page=${page}`, {
+          credentials: 'include', cache: 'no-store',
         });
         if (siteWide && (response.status === 401 || response.status === 403)) {
           if (active) { setDenied(true); setLogs([]); }
@@ -91,8 +91,8 @@ export function AdminDiscordSettings({ groupId, siteWide = false }: { groupId?: 
     setError(false);
     setErrorCode(null);
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST', credentials: 'include', headers: await webhookHeaders(),
+      const response = await apiFetch(endpoint, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ group_id: groupId, role_mentions: roleMentions, categories }),
       });
       if (!response.ok) {
@@ -117,8 +117,8 @@ export function AdminDiscordSettings({ groupId, siteWide = false }: { groupId?: 
     setError(false);
     setErrorCode(null);
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST', credentials: 'include', headers: await webhookHeaders(),
+      const response = await apiFetch(endpoint, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ group_id: groupId, webhook_url: disable ? '' : webhook.trim() }),
       });
       if (!response.ok) {

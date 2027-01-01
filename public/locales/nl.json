@@ -1,4 +1,12 @@
 {
+  "eventWaitlist": {
+    "title": "Wachtlijst",
+    "joined": "Je staat op de wachtlijst. Je wordt automatisch toegevoegd zodra er een passende plek vrijkomt.",
+    "join": "Op de wachtlijst",
+    "withdraw": "Inschrijving intrekken",
+    "removeGuest": "Gast verwijderen",
+    "saved": "Inschrijving bijgewerkt"
+  },
   "groupSettingsTabs": {
     "title": "Onderdelen van groepsinstellingen",
     "general": "Algemeen",
@@ -410,6 +418,9 @@
     "deleteConfirm": "Weet je zeker dat je deze groep wilt verwijderen?"
   },
   "event": {
+    "timesInTimezone": "Tijden zijn in {{timezone}}.",
+    "timezoneUnavailable": "Je opgeslagen tijdzone kon niet worden geladen. Vernieuw de pagina en probeer het opnieuw.",
+    "invalidLocalTime": "Deze tijd bestaat niet of komt tweemaal voor door een klokverandering. Kies een andere tijd.",
     "createEvent": "Evenement aanmaken",
     "editEvent": "Evenement bewerken",
     "eventName": "Evenementnaam",
@@ -1240,6 +1251,10 @@
     "events_delete_any": {
       "name": "Elk evenement verwijderen",
       "description": "Evenementen van andere leden verwijderen"
+    },
+    "events_manage_rsvps": {
+      "name": "Evenementinschrijvingen beheren",
+      "description": "Namens leden reageren en gastinschrijvingen verwijderen"
     },
     "events_rsvp": {
       "name": "RSVP op evenementen",

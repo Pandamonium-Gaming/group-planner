@@ -3,8 +3,68 @@ import { webhookSession } from '@/server/discord';
 import { isDiscordWebhookUrl } from '@/lib/discordConfig';
 import { isAdminRoleMentions, isAdminCategorySettings } from '@/lib/adminNotifications';
 import { adminDatabaseError, adminFailure } from '@/server/admin-errors';
+import { auth } from '@/auth';
+import { getDataBackend } from '@/server/data/backend';
+import { MemberRequestError } from '@/server/groups/member-request';
+import {
+  readStandaloneGroupAdminNotifications,
+  saveStandaloneGroupAdminPreferences,
+  saveStandaloneGroupAdminRoles,
+  saveStandaloneGroupAdminWebhook,
+} from '@/server/admin-discord-settings';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function standaloneFailure(error: unknown) {
+  if (error instanceof MemberRequestError) return NextResponse.json({ error: error.message }, { status: error.status });
+  return adminFailure(error, 'unknown');
+}
+
+async function standaloneGroupGet(request: NextRequest) {
+  try {
+    const userId = (await auth())?.user?.id;
+    if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const groupId = request.nextUrl.searchParams.get('group_id') || '';
+    const page = Number(request.nextUrl.searchParams.get('page') || '0');
+    if (!Number.isSafeInteger(page) || page < 0 || page > 10000) return NextResponse.json({ error: 'Invalid page' }, { status: 400 });
+    return NextResponse.json(await readStandaloneGroupAdminNotifications(userId, groupId, page));
+  } catch (error) {
+    return standaloneFailure(error);
+  }
+}
+
+async function standaloneGroupPost(request: NextRequest) {
+  let payload: unknown;
+  try { payload = await request.json(); } catch { return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 }); }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+  const body = payload as { group_id?: unknown; webhook_url?: unknown; role_mentions?: unknown; categories?: unknown };
+  try {
+    const userId = (await auth())?.user?.id;
+    if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if ('categories' in body) {
+      if (!isAdminCategorySettings(body.categories) || !isAdminRoleMentions(body.role_mentions) || 'webhook_url' in body) {
+        return NextResponse.json({ error: 'Invalid notification preferences' }, { status: 400 });
+      }
+      return NextResponse.json(await saveStandaloneGroupAdminPreferences(userId, String(body.group_id ?? ''), body.categories, body.role_mentions));
+    }
+    if ('role_mentions' in body) {
+      if (!isAdminRoleMentions(body.role_mentions) || 'webhook_url' in body) {
+        return NextResponse.json({ error: 'Invalid notification role configuration' }, { status: 400 });
+      }
+      return NextResponse.json(await saveStandaloneGroupAdminRoles(userId, String(body.group_id ?? ''), body.role_mentions));
+    }
+    if (typeof body.webhook_url !== 'string') {
+      return NextResponse.json({ error: 'Webhook URL must be a string (empty to disable)' }, { status: 400 });
+    }
+    const url = body.webhook_url.trim();
+    if (url.length > 2048 || (url && !isDiscordWebhookUrl(url))) {
+      return NextResponse.json({ error: 'Invalid Discord webhook URL' }, { status: 400 });
+    }
+    return NextResponse.json(await saveStandaloneGroupAdminWebhook(userId, String(body.group_id ?? ''), url || null));
+  } catch (error) {
+    return standaloneFailure(error);
+  }
+}
 
 async function adminContext(request: NextRequest, groupId: unknown) {
   const session = await webhookSession(request);
@@ -20,6 +80,7 @@ async function adminContext(request: NextRequest, groupId: unknown) {
 }
 
 export async function GET(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneGroupGet(request);
   try {
     const context = await adminContext(request, request.nextUrl.searchParams.get('group_id'));
     if (context.response) return context.response;
@@ -44,6 +105,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneGroupPost(request);
   let body: { group_id?: unknown; webhook_url?: unknown; role_mentions?: unknown; categories?: unknown };
   try {
     body = await request.json();

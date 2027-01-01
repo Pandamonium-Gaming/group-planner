@@ -1,17 +1,16 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { User, Session } from '@supabase/supabase-js';
+import type { User, Session } from '@supabase/supabase-js';
 import { getClientAuthStack } from '@/lib/authStack';
+import { apiFetch } from '@/lib/apiFetch';
 import { signIn as nextAuthSignIn, signOut as nextAuthSignOut } from 'next-auth/react';
 import { 
   UserProfile, 
-  getUserProfile, 
   getSession as getAuthSession,
   onAuthStateChange,
   signInWithDiscord, 
-  signOut as authSignOut,
-  updateDisplayName as authUpdateDisplayName
+  signOut as authSignOut
 } from '@/lib/auth';
 
 interface UseAuthReturn {
@@ -65,24 +64,24 @@ export function useAuth(): UseAuthReturn {
     discord_username: null,
     discord_avatar: null,
     display_name: payloadUser.displayName,
-    timezone: 'UTC',
+    timezone: null,
   }), []);
 
   const fetchV2Profile = useCallback(async (fallbackProfile: UserProfile) => {
     try {
-      const response = await fetch('/api/me/profile', {
+      const response = await apiFetch('/api/me/profile', {
         method: 'GET',
         credentials: 'include',
         cache: 'no-store',
       });
 
       if (!response.ok) {
-        setProfile(fallbackProfile);
-        return;
+        throw new Error(`Failed to fetch v2 profile: ${response.status}`);
       }
 
       const payload = await response.json() as { profile?: UserProfile | null };
-      setProfile(payload.profile ?? fallbackProfile);
+      if (!payload.profile) throw new Error('V2 profile is missing');
+      setProfile(payload.profile);
     } catch (error) {
       console.error('Error fetching v2 profile:', error);
       setProfile(fallbackProfile);
@@ -121,14 +120,18 @@ export function useAuth(): UseAuthReturn {
     }
   }, [buildFallbackV2Profile, fetchV2Profile]);
 
-  const fetchProfile = useCallback(async (userId: string) => {
+  const fetchProfile = useCallback(async () => {
     try {
       const timeoutPromise = new Promise<UserProfile | null>((_, reject) => {
         setTimeout(() => reject(new Error('Timeout fetching profile')), 5000);
       });
 
       const userProfile = await Promise.race([
-        getUserProfile(userId),
+        apiFetch('/api/me/profile', { cache: 'no-store' }).then(async response => {
+          if (!response.ok) throw new Error(`Failed to fetch profile: ${response.status}`);
+          const payload = await response.json() as { profile: UserProfile | null };
+          return payload.profile;
+        }),
         timeoutPromise
       ]) as UserProfile | null;
 
@@ -158,34 +161,42 @@ export function useAuth(): UseAuthReturn {
       };
     }
 
-    // Get initial session
-    getAuthSession().then((session) => {
+    let isCancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    const applySession = async (session: Session | null) => {
+      if (isCancelled) return;
       setSession(session);
       setUser(session?.user ?? null);
-      if (session?.user) {
-        fetchProfile(session.user.id);
+      if (session?.user) await fetchProfile();
+      else setProfile(null);
+      if (!isCancelled) setLoading(false);
+    };
+
+    onAuthStateChange(
+      async (_event, session) => {
+        await applySession(session);
       }
-      setLoading(false);
+    ).then(({ subscription }) => {
+      if (isCancelled) subscription.unsubscribe();
+      else unsubscribe = () => subscription.unsubscribe();
+    }).catch(error => {
+      console.error('Error subscribing to legacy auth changes:', error);
+      if (!isCancelled) setLoading(false);
     });
 
-    // Listen for auth changes
-    const { subscription } = onAuthStateChange(
-      async (event, session) => {
-        setSession(session);
-        setUser(session?.user ?? null);
-        
-        if (session?.user) {
-          await fetchProfile(session.user.id);
-        } else {
-          setProfile(null);
-        }
-        
+    getAuthSession().then(applySession).catch(error => {
+      console.error('Error fetching legacy session:', error);
+      if (!isCancelled) {
+        setSession(null);
+        setUser(null);
+        setProfile(null);
         setLoading(false);
       }
-    );
+    });
 
     return () => {
-      subscription.unsubscribe();
+      isCancelled = true;
+      unsubscribe?.();
     };
   }, [fetchProfile, fetchV2Session]);
 
@@ -215,7 +226,15 @@ export function useAuth(): UseAuthReturn {
 
   const updateDisplayName = async (name: string) => {
     if (!user) throw new Error('Not authenticated');
-    await authUpdateDisplayName(user.id, name);
+    const response = await apiFetch('/api/me/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ display_name: name }),
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({})) as { error?: string };
+      throw new Error(payload.error || `Failed to update display name (${response.status})`);
+    }
     setProfile(prev => prev ? { ...prev, display_name: name } : null);
   };
 
@@ -231,7 +250,7 @@ export function useAuth(): UseAuthReturn {
     }
 
     if (user) {
-      await fetchProfile(user.id);
+      await fetchProfile();
     }
   };
 

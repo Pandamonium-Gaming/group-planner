@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import type { NextRequest } from 'next/server';
-import { DELETE } from '../route';
+import { DELETE, GET } from '../route';
 import { GAMES } from '@/lib/games';
 
 jest.mock('next/server', () => ({
@@ -18,7 +18,9 @@ const { createClient } = jest.requireMock('@supabase/supabase-js') as { createCl
 const groupId = '00000000-0000-4000-8000-000000000001';
 const rpc = jest.fn();
 const getUser = jest.fn();
+const gameOrderCalls: Array<[string, { ascending?: boolean }?]> = [];
 let role: string | null;
+let membershipError: { message: string } | null;
 let membershipUser: unknown;
 
 const client = {
@@ -31,7 +33,13 @@ const client = {
         if (column === 'user_id') membershipUser = value;
         return query;
       },
-      maybeSingle: async () => ({ data: role && { role }, error: null }),
+      order: (column: string, options?: { ascending?: boolean }): object => {
+        gameOrderCalls.push([column, options]);
+        return query;
+      },
+      maybeSingle: async () => ({ data: role && { role }, error: membershipError }),
+      then: (resolve: (value: { data: unknown[]; error: null }) => unknown) =>
+        resolve({ data: [], error: null }),
     };
     return query;
   },
@@ -40,6 +48,7 @@ const client = {
 function request(body: unknown, headers: Record<string, string> = {}) {
   const lower = Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));
   return {
+    url: `http://localhost/api/group/games?group_id=${groupId}`,
     json: async () => body,
     headers: { get: (name: string) => lower[name.toLowerCase()] ?? null },
   } as unknown as NextRequest;
@@ -57,8 +66,43 @@ beforeEach(() => {
   getUser.mockResolvedValue({ data: { user: null }, error: { message: 'invalid token' } });
   rpc.mockResolvedValue({ error: null });
   role = 'admin';
+  membershipError = null;
   membershipUser = undefined;
+  gameOrderCalls.length = 0;
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
+describe('GET /api/group/games', () => {
+  it('reports membership lookup failures instead of treating them as denied membership', async () => {
+    membershipError = { message: 'database unavailable' };
+
+    const response = await GET(request({}));
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Failed to verify membership' });
+    expect(console.error).toHaveBeenCalledWith(
+      '[games] Failed to verify group membership:',
+      membershipError
+    );
+  });
+
+  it('continues to reject pending members', async () => {
+    role = 'pending';
+
+    const response = await GET(request({}));
+
+    expect(response.status).toBe(403);
+  });
+
+  it('orders game configuration by creation time and then ID', async () => {
+    const response = await GET(request({}));
+
+    expect(response.status).toBe(200);
+    expect(gameOrderCalls).toEqual([
+      ['created_at', { ascending: true }],
+      ['id', { ascending: true }],
+    ]);
+  });
 });
 
 describe('DELETE /api/group/games', () => {

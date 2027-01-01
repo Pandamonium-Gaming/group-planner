@@ -2,12 +2,11 @@
 import { usePermissions } from '@/hooks/usePermissions';
 import { Skeleton } from '@/components/ui/Skeleton';
 
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Globe, UserPlus, Save, Loader2, Check, ExternalLink, CheckCircle, XCircle } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
 import { RecruitmentApplication } from '@/lib/types';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { getClientAuthStack } from '@/lib/authStack';
+import { apiFetch } from '@/lib/apiFetch';
 
 interface RecruitmentSettingsProps {
   groupId: string;
@@ -28,7 +27,7 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canManageRecruitment = hasPermission('recruitment_manage');
-  const canUseV2Api = getClientAuthStack() === 'v2' && typeof fetch === 'function';
+  const [settingsReady, setSettingsReady] = useState(false);
 
   // Fetch current settings and applications
   useEffect(() => {
@@ -37,82 +36,61 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
     async function fetchData() {
       if (!isMounted) return;
       setError(null);
+      setSaved(false);
+      setSettingsReady(false);
+      setApplications([]);
+      setIsPublic(false);
+      setRecruitmentOpen(false);
+      setApprovalRequired(true);
+      setDefaultRole('trial');
+      setRecruitmentMessage('');
+      setPublicDescription('');
       try {
-        if (canUseV2Api) {
-          const response = await fetch(
-            `/api/group/settings?group_id=${encodeURIComponent(groupId)}&view=recruitment_overview`,
-            {
-              method: 'GET',
-              credentials: 'include',
-              cache: 'no-store',
-            }
-          );
-
-          if (!response.ok) {
-            const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-            throw new Error(payload.details || payload.error || `Failed to load recruitment settings (${response.status})`);
+        const response = await apiFetch(
+          `/api/group/settings?group_id=${encodeURIComponent(groupId)}&view=recruitment_overview`,
+          {
+            method: 'GET',
+            credentials: 'include',
+            cache: 'no-store',
           }
+        );
 
-          const payload = (await response.json()) as {
-            settings?: {
-              is_public?: boolean;
-              recruitment_open?: boolean;
-              approval_required?: boolean;
-              default_role?: 'trial' | 'member';
-              recruitment_message?: string | null;
-              public_description?: string | null;
-            } | null;
-            applications?: RecruitmentApplication[];
-          };
-
-          if (!isMounted) return;
-
-          if (payload.settings) {
-            setIsPublic(payload.settings.is_public || false);
-            setRecruitmentOpen(payload.settings.recruitment_open || false);
-            setApprovalRequired(payload.settings.approval_required ?? true);
-            setDefaultRole(payload.settings.default_role || 'trial');
-            setRecruitmentMessage(payload.settings.recruitment_message || '');
-            setPublicDescription(payload.settings.public_description || '');
-          }
-
-          setApplications(payload.applications || []);
-        } else {
-          const { data: clanData, error: clanError } = await supabase
-            .from('groups')
-            .select('is_public, recruitment_open, recruitment_message, public_description, approval_required, default_role')
-            .eq('id', groupId)
-            .single();
-          if (!isMounted) return;
-          if (clanError) {
-            console.error('[RecruitmentSettings] Error fetching clan:', clanError);
-          }
-
-          if (clanData) {
-            setIsPublic(clanData.is_public || false);
-            setRecruitmentOpen(clanData.recruitment_open || false);
-            setApprovalRequired(clanData.approval_required ?? true);
-            setDefaultRole(clanData.default_role || 'trial');
-            setRecruitmentMessage(clanData.recruitment_message || '');
-            setPublicDescription(clanData.public_description || '');
-          }
-
-          const { data: appsData, error: appsError } = await supabase
-            .from('recruitment_applications')
-            .select('*')
-            .eq('group_id', groupId)
-            .order('created_at', { ascending: false });
-
-          if (!isMounted) return;
-
-          if (appsError) {
-            console.error('[RecruitmentSettings] Error fetching applications:', appsError);
-          }
-
-          if (appsData) {
-            setApplications(appsData);
-          }
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+          throw new Error(payload.details || payload.error || `Failed to load recruitment settings (${response.status})`);
         }
+
+        const payload = (await response.json()) as {
+          settings?: {
+            is_public?: boolean;
+            recruitment_open?: boolean;
+            approval_required?: boolean;
+            default_role?: 'trial' | 'member';
+            recruitment_message?: string | null;
+            public_description?: string | null;
+          } | null;
+          applications?: RecruitmentApplication[];
+        };
+
+        if (!isMounted) return;
+        const settings = payload.settings;
+        if (!settings || typeof settings !== 'object' || Array.isArray(settings) || !Array.isArray(payload.applications)
+          || [settings.is_public, settings.recruitment_open, settings.approval_required].some(value => value !== null && typeof value !== 'boolean')
+          || ![null, 'trial', 'member'].includes(settings.default_role ?? null)
+          || !Object.hasOwn(settings, 'default_role')
+          || [settings.recruitment_message, settings.public_description].some(value => value !== null && typeof value !== 'string')) {
+          throw new Error('Invalid recruitment settings response');
+        }
+
+        setIsPublic(settings.is_public || false);
+        setRecruitmentOpen(settings.recruitment_open || false);
+        setApprovalRequired(settings.approval_required ?? true);
+        setDefaultRole(settings.default_role || 'trial');
+        setRecruitmentMessage(settings.recruitment_message || '');
+        setPublicDescription(settings.public_description || '');
+
+        setApplications(payload.applications);
+        setSettingsReady(true);
       } catch (err) {
         console.error('[RecruitmentSettings] Unexpected error:', err);
         if (isMounted) {
@@ -124,22 +102,19 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
     }
 
     if (groupId) {
-      const timerId = setTimeout(() => {
-        void fetchData();
-      }, 0);
-
+      void fetchData();
       return () => {
         isMounted = false;
-        clearTimeout(timerId);
       };
     }
 
     return () => {
       isMounted = false;
     };
-  }, [groupId, canUseV2Api, t]);
+  }, [groupId, t]);
 
   const handleSave = async () => {
+    if (!settingsReady) return;
     if (!canManageRecruitment) {
       setError(t('recruitment.noPermission') || 'You do not have permission to manage recruitment settings.');
       return;
@@ -158,8 +133,7 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
         public_description: publicDescription.trim() || null,
       };
 
-      if (canUseV2Api) {
-        const response = await fetch('/api/group/settings', {
+      const response = await apiFetch('/api/group/settings', {
           method: 'POST',
           credentials: 'include',
           headers: {
@@ -170,27 +144,14 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
             group_id: groupId,
             changes: updateData,
           }),
-        });
+      });
 
-        if (!response.ok) {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          const message = payload.details || payload.error || `Failed to save settings (${response.status})`;
-          console.error('[RecruitmentSettings] Save error:', message);
-          setError(message);
-          return;
-        }
-      } else {
-        const { error: updateError } = await supabase
-          .from('groups')
-          .update(updateData)
-          .eq('id', groupId)
-          .select();
-
-        if (updateError) {
-          console.error('[RecruitmentSettings] Save error:', updateError);
-          setError(updateError.message);
-          return;
-        }
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        const message = payload.details || payload.error || `Failed to save settings (${response.status})`;
+        console.error('[RecruitmentSettings] Save error:', message);
+        setError(message);
+        return;
       }
 
       setSaved(true);
@@ -204,12 +165,12 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
   };
 
   const handleApplicationAction = async (appId: string, action: 'accepted' | 'rejected') => {
+    if (!settingsReady) return;
     if (!canManageRecruitment) {
       return;
     }
     try {
-      if (canUseV2Api) {
-        const response = await fetch('/api/group/settings', {
+      const response = await apiFetch('/api/group/settings', {
           method: 'POST',
           credentials: 'include',
           headers: {
@@ -221,23 +182,11 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
             application_id: appId,
             status: action,
           }),
-        });
+      });
 
-        if (!response.ok) {
-          const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
-          throw new Error(payload.details || payload.error || `Failed to update application (${response.status})`);
-        }
-      } else {
-        const { error } = await supabase
-          .from('recruitment_applications')
-          .update({
-            status: action,
-            reviewed_at: new Date().toISOString(),
-          })
-          .eq('id', appId)
-          .select();
-
-        if (error) throw error;
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        throw new Error(payload.details || payload.error || `Failed to update application (${response.status})`);
       }
 
       setApplications(prev => 
@@ -447,7 +396,7 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
           ) : (
             <button
               onClick={handleSave}
-              disabled={saving || !canManageRecruitment}
+              disabled={saving || !canManageRecruitment || !settingsReady}
               className="flex items-center gap-2 px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {saving ? (
@@ -500,7 +449,7 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
                   <div className="flex gap-2">
                     <button
                       onClick={() => canManageRecruitment && handleApplicationAction(app.id, 'accepted')}
-                      disabled={!canManageRecruitment}
+                      disabled={!canManageRecruitment || !settingsReady}
                       className="p-2 text-green-400 hover:bg-green-500/20 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       title={t('common.accept') || 'Accept'}
                       aria-label={t('common.accept') || 'Accept'}
@@ -509,7 +458,7 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
                     </button>
                     <button
                       onClick={() => canManageRecruitment && handleApplicationAction(app.id, 'rejected')}
-                      disabled={!canManageRecruitment}
+                      disabled={!canManageRecruitment || !settingsReady}
                       className="p-2 text-red-400 hover:bg-red-500/20 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       title={t('common.reject') || 'Reject'}
                       aria-label={t('common.reject') || 'Reject'}
@@ -526,4 +475,3 @@ export function RecruitmentSettings({ groupId, groupSlug }: RecruitmentSettingsP
     </div>
   );
 }
-

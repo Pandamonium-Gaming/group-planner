@@ -7,6 +7,9 @@ const packageJson = JSON.parse(readFileSync(join(__dirname, 'package.json'), 'ut
 const version = packageJson.version;
 
 const nextConfig: NextConfig = {
+  experimental: {
+    agentUpgrade: 'security',
+  },
   typescript: {
     tsconfigPath: 'tsconfig.build.json',
   },
@@ -19,6 +22,10 @@ const nextConfig: NextConfig = {
   },
   // Configure image optimization for external domains
   images: {
+    localPatterns: [
+      { pathname: '/api/group/icons' },
+      { pathname: '**', search: '' },
+    ],
     remotePatterns: [
       {
         protocol: 'https',

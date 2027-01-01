@@ -12,7 +12,6 @@ jest.mock('@/contexts/LanguageContext', () => ({
     return typeof value === 'string' ? value : key;
   } }),
 }));
-jest.mock('@/lib/webhookClient', () => ({ webhookHeaders: async () => ({ 'Content-Type': 'application/json' }) }));
 const fetchMock = jest.fn();
 beforeEach(() => {
   jest.clearAllMocks();

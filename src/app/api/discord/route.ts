@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { auth } from '@/auth';
+import { getDataBackend } from '@/server/data/backend';
 import { deliverWebhook, webhookSession } from '@/server/discord';
+import { deliverStandaloneWebhook, readStandaloneDiscordGroup } from '@/server/discord-postgres';
 import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 
 export async function POST(request: NextRequest) {
   try {
-    const { client, userId } = await webhookSession(request);
+    const standalone = getDataBackend() === 'postgres';
+    const session = standalone ? null : await webhookSession(request);
+    const userId = standalone ? (await auth())?.user?.id : session?.userId;
     if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     let body;
     try { body = await request.json(); } catch {
@@ -24,8 +29,10 @@ export async function POST(request: NextRequest) {
     if (!snapshot?.permissions.includes(permission)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
-    const { data: group, error } = await client.from('groups').select('*').eq('id', context.groupId).single();
-    if (error) throw error;
+    const group = standalone
+      ? await readStandaloneDiscordGroup(context.groupId)
+      : (await session!.client.from('groups').select('*').eq('id', context.groupId).single()).data;
+    if (!group) throw new Error('Failed to load group webhook settings');
     // Test buttons may send to an unsaved URL; other sends must target this group's configuration.
     const configured = Object.entries(group).some(([key, value]) => key.endsWith('_webhook_url') && value === webhookUrl);
     if (context.kind !== 'test' && !configured) {
@@ -33,8 +40,10 @@ export async function POST(request: NextRequest) {
     }
     const disabled = context.kind === 'announcement' ? group.notify_on_announcements === false :
       context.kind === 'reminder' && group.notify_on_events === false;
-    const result = await deliverWebhook(client, userId, context, webhookUrl, payload,
-      disabled ? 'Notifications disabled in group settings' : undefined);
+    const skipReason = disabled ? 'Notifications disabled in group settings' : undefined;
+    const result = standalone
+      ? await deliverStandaloneWebhook(userId, context, webhookUrl, payload, skipReason)
+      : await deliverWebhook(session!.client, userId, context, webhookUrl, payload, skipReason);
     return NextResponse.json(result, { status: result.success ? 200 : 502 });
   } catch (error) {
     console.error('[discord] Webhook request failed:', error);

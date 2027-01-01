@@ -13,6 +13,7 @@ jest.mock('@/lib/webhookClient', () => ({
 jest.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ showToast: mockShowToast }) }));
 jest.mock('@/contexts/LanguageContext', () => ({ useLanguage: () => ({ t: (key: string) => key }) }));
 jest.mock('@/lib/authStack', () => ({ getClientAuthStack: jest.fn(() => 'v1') }));
+jest.mock('@/lib/apiFetch', () => ({ apiFetch: (...args: Parameters<typeof fetch>) => global.fetch(...args) }));
 const mockShowToast = jest.fn();
 
 jest.mock('@/lib/supabase', () => ({
@@ -21,35 +22,16 @@ jest.mock('@/lib/supabase', () => ({
   },
 }));
 
-import { supabase } from '@/lib/supabase';
 import { postEventNotification, postAnnouncementNotification } from '@/lib/webhookClient';
 import { getClientAuthStack } from '@/lib/authStack';
+import { createSupabaseQueryMock } from './supabaseQueryMock';
 
-const buildEventsQuery = (data: any, error: any = null) => ({
-  select: jest.fn().mockReturnValue({
-    eq: jest.fn().mockReturnValue({
-      eq: jest.fn().mockReturnValue({
-        gte: jest.fn().mockReturnValue({
-          order: jest.fn().mockResolvedValue({ data, error }),
-        }),
-      }),
-    }),
-  }),
-});
+const buildEventsQuery = (data: any, error: any = null) => createSupabaseQueryMock(data, error);
 
-const buildAnnouncementsQuery = (data: any, error: any = null) => ({
-  select: jest.fn().mockReturnValue({
-    eq: jest.fn().mockReturnValue({
-      order: jest.fn().mockReturnValue({
-        order: jest.fn().mockReturnValue({
-          limit: jest.fn().mockResolvedValue({ data, error }),
-        }),
-      }),
-    }),
-  }),
-});
+const buildAnnouncementsQuery = (data: any, error: any = null) => createSupabaseQueryMock(data, error);
 
-const mockSupabase = jest.mocked(supabase);
+const { supabase: mockSupabase } = jest.requireMock<{ supabase: { from: jest.Mock } }>('@/lib/supabase');
+const originalFetch = global.fetch;
 
 describe('useEvents Hook - Phase 2', () => {
   beforeEach(() => {
@@ -58,6 +40,14 @@ describe('useEvents Hook - Phase 2', () => {
     jest.mocked(getClientAuthStack).mockReturnValue('v1');
     jest.mocked(postEventNotification).mockResolvedValue({ success: true });
     jest.mocked(postAnnouncementNotification).mockResolvedValue({ success: true });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ events: [], announcements: [] }),
+    });
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
   });
 
   it('fetches events and announcements with computed counts', async () => {
@@ -79,9 +69,14 @@ describe('useEvents Hook - Phase 2', () => {
       { id: 'ann-1', group_id: 'group-123', title: 'Announcement' },
     ];
 
-    mockSupabase.from
-      .mockReturnValueOnce(buildEventsQuery(eventsData))
-      .mockReturnValueOnce(buildAnnouncementsQuery(announcementsData));
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        events: eventsData,
+        announcements: announcementsData,
+        current_user_id: 'user-1',
+      }),
+    });
 
     const { result } = renderHook(() => useEvents('group-123', 'user-1', 'aoc'));
 
@@ -93,9 +88,6 @@ describe('useEvents Hook - Phase 2', () => {
     expect(result.current.announcements).toEqual(announcementsData);
 
     const event = result.current.events[0];
-    expect(mockSupabase.from.mock.results[0].value.select).toHaveBeenCalledWith(
-      expect.stringContaining('character:members(id, name, primary_archetype, secondary_archetype, ror_class, wow_class, wow_main_spec)')
-    );
     expect(event.rsvp_counts.attending).toBe(2);
     expect(event.rsvp_counts.maybe).toBe(1);
     expect(event.role_counts.tank.attending).toBe(2);
@@ -124,7 +116,7 @@ describe('useEvents Hook - Phase 2', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.events[0].role_counts.cleric).toEqual({ attending: 1, maybe: 2 });
     expect(result.current.events[0].role_counts.bard).toEqual({ attending: 0, maybe: 0 });
-    expect(result.current.events[0].rsvp_counts).toEqual({ attending: 1, maybe: 2, declined: 1 });
+    expect(result.current.events[0].rsvp_counts).toEqual({ attending: 1, maybe: 2, declined: 1, waitlisted: 0 });
   });
 
   it.each([
@@ -237,8 +229,8 @@ describe('useEvents Hook - Phase 2', () => {
     if (notify) expect(postEventNotification).toHaveBeenCalledWith(createdEvent.id);
     else expect(postEventNotification).not.toHaveBeenCalled();
     if (fails) expect(mockShowToast).toHaveBeenCalledWith('warning', 'webhooks.savedWarning', 10000);
-    if (stack === 'v1') expect(eventsInsertQuery.insert).toHaveBeenCalledTimes(1);
-    else expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+    expect(eventsInsertQuery.insert).not.toHaveBeenCalled();
   });
 
   it.each(['v1', 'v2'] as const)('sends and handles failed announcement notifications under %s', async stack => {
@@ -263,20 +255,13 @@ describe('useEvents Hook - Phase 2', () => {
   });
 
   it('upserts RSVP and refreshes events', async () => {
-    const eventsFetchQuery = buildEventsQuery([]);
-    const announcementsQuery = buildAnnouncementsQuery([]);
-
-    const rsvpQuery = {
-      upsert: jest.fn().mockReturnValue({
-        select: jest.fn().mockResolvedValue({ data: [], error: null }),
-      }),
-    };
-
-    mockSupabase.from
-      .mockReturnValueOnce(eventsFetchQuery)
-      .mockReturnValueOnce(announcementsQuery)
-      .mockReturnValueOnce(rsvpQuery)
-      .mockReturnValueOnce(eventsFetchQuery);
+    const fetchMock = jest.fn().mockImplementation(async (_url, options) => ({
+      ok: true,
+      json: async () => options?.method === 'POST'
+        ? { success: true, status: 'attending' }
+        : { events: [], announcements: [] },
+    }));
+    global.fetch = fetchMock;
 
     const { result } = renderHook(() => useEvents('group-123', 'user-1', 'aoc'));
 
@@ -288,29 +273,16 @@ describe('useEvents Hook - Phase 2', () => {
       await result.current.setRsvp('event-1', 'attending', 'tank', 'char-1');
     });
 
-    expect(rsvpQuery.upsert).toHaveBeenCalled();
-    expect(mockSupabase.from).toHaveBeenCalledWith('event_rsvps');
+    expect(JSON.parse(fetchMock.mock.calls.find(([, options]) => options?.method === 'POST')?.[1].body as string))
+      .toMatchObject({ action: 'set_rsvp', event_id: 'event-1', role: 'tank', character_id: 'char-1' });
   });
 
   it('removes RSVP and refreshes events', async () => {
-    const eventsFetchQuery = buildEventsQuery([]);
-    const announcementsQuery = buildAnnouncementsQuery([]);
-
-    const deleteQuery = {
-      delete: jest.fn().mockReturnValue({
-        eq: jest.fn().mockReturnValue({
-          eq: jest.fn().mockReturnValue({
-            select: jest.fn().mockResolvedValue({ data: [], error: null }),
-          }),
-        }),
-      }),
-    };
-
-    mockSupabase.from
-      .mockReturnValueOnce(eventsFetchQuery)
-      .mockReturnValueOnce(announcementsQuery)
-      .mockReturnValueOnce(deleteQuery)
-      .mockReturnValueOnce(eventsFetchQuery);
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, events: [], announcements: [] }),
+    });
+    global.fetch = fetchMock;
 
     const { result } = renderHook(() => useEvents('group-123', 'user-1', 'aoc'));
 
@@ -322,7 +294,7 @@ describe('useEvents Hook - Phase 2', () => {
       await result.current.removeRsvp('event-1');
     });
 
-    expect(deleteQuery.delete).toHaveBeenCalled();
-    expect(mockSupabase.from).toHaveBeenCalledWith('event_rsvps');
+    expect(JSON.parse(fetchMock.mock.calls.find(([, options]) => options?.method === 'POST')?.[1].body as string))
+      .toMatchObject({ action: 'remove_rsvp', event_id: 'event-1' });
   });
 });

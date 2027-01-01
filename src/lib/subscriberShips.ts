@@ -4,7 +4,7 @@
  * Handles syncing subscriber-exclusive ships to character hangars
  */
 
-import { SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   getSubscriberShips,
   getCurrentMonthKey,

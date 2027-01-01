@@ -116,5 +116,19 @@ it('does not require another login when only the optional profile request fails'
   await waitFor(() => expect(result.current.loading).toBe(false));
   expect(result.current.user?.id).toBe('player');
   expect(result.current.profile?.display_name).toBe('Player');
+  expect(result.current.profile?.timezone).toBeNull();
   expect(result.current.error).toBeNull();
+});
+
+it('reports a failed profile response without inventing a timezone and recovers on refresh', async () => {
+  fetchMock.mockResolvedValueOnce(response(session)).mockResolvedValueOnce({ ok: false, status: 503 });
+  const { result } = renderHook(() => useAuth());
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.profile?.timezone).toBeNull();
+  expect(console.error).toHaveBeenCalled();
+
+  fetchMock.mockResolvedValueOnce(response(session))
+    .mockResolvedValueOnce(response({ profile: { ...profile, timezone: 'Asia/Tokyo' } }));
+  await act(async () => { await result.current.refresh(); });
+  expect(result.current.profile?.timezone).toBe('Asia/Tokyo');
 });

@@ -32,7 +32,7 @@ interface GameLayoutContextValue {
   
   // User info
   userId: string | null;
-  userTimezone: string;
+  userTimezone: string | null;
 }
 
 const GameLayoutContext = createContext<GameLayoutContextValue | null>(null);

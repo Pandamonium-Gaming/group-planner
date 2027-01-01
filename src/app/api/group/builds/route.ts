@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { auth } from '@/auth';
+import { getDataBackend } from '@/server/data/backend';
+import { standaloneBuildRequest } from '@/server/groups/build-route';
+import { getRequestUser } from '@/server/auth/request-user';
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -13,9 +15,28 @@ function getSupabaseAdmin() {
   return createClient(url, key);
 }
 
-async function resolveSessionUserId() {
-  const session = await auth();
-  return session?.user?.id || null;
+async function resolveSessionUserId(request: NextRequest) {
+  return (await getRequestUser(request))?.id ?? null;
+}
+
+async function canReadGuildBuilds(
+  supabaseAdmin: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  userId: string | null,
+  groupId: string | null
+) {
+  if (!userId || !groupId) return { allowed: false, error: null };
+  const { data, error } = await supabaseAdmin
+    .from('group_members')
+    .select('role')
+    .eq('group_id', groupId)
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  const membership = data as { role: string } | null;
+  return {
+    allowed: !!membership && ['admin', 'officer', 'member'].includes(membership.role),
+    error: error?.message ?? null,
+  };
 }
 
 type BuildMutationPayload =
@@ -54,6 +75,7 @@ type BuildMutationPayload =
     };
 
 export async function GET(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneBuildRequest(request);
   const supabaseAdmin = getSupabaseAdmin();
   if (!supabaseAdmin) {
     return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
@@ -62,9 +84,36 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const groupId = searchParams.get('group_id');
   const commentsBuildId = searchParams.get('comments_for');
-  const currentUserId = await resolveSessionUserId();
+  const currentUserId = await resolveSessionUserId(request);
 
   if (commentsBuildId) {
+    const { data: build, error: buildError } = await supabaseAdmin
+      .from('builds')
+      .select('visibility, created_by, group_id')
+      .eq('id', commentsBuildId)
+      .maybeSingle();
+
+    if (buildError) {
+      return NextResponse.json({ error: 'Failed to load build', details: buildError.message }, { status: 500 });
+    }
+
+    if (!build) {
+      return NextResponse.json({ error: 'Build not found' }, { status: 404 });
+    }
+
+    let canReadComments = build.visibility === 'public' || build.created_by === currentUserId;
+    if (!canReadComments && build.visibility === 'guild' && build.group_id) {
+      const access = await canReadGuildBuilds(supabaseAdmin, currentUserId, build.group_id);
+      if (access.error) {
+        return NextResponse.json({ error: 'Failed to verify build visibility', details: access.error }, { status: 500 });
+      }
+      canReadComments = access.allowed;
+    }
+
+    if (!canReadComments) {
+      return NextResponse.json({ error: 'Build not found' }, { status: 404 });
+    }
+
     const { data, error } = await supabaseAdmin
       .from('build_comments')
       .select(`
@@ -72,7 +121,8 @@ export async function GET(request: NextRequest) {
         users:user_id (display_name)
       `)
       .eq('build_id', commentsBuildId)
-      .order('created_at');
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true });
 
     if (error) {
       return NextResponse.json({ error: 'Failed to load build comments', details: error.message }, { status: 500 });
@@ -95,14 +145,21 @@ export async function GET(request: NextRequest) {
     .order('likes_count', { ascending: false });
 
   if (currentUserId && groupId) {
-    query = query.or(`visibility.eq.public,created_by.eq.${currentUserId},and(visibility.eq.guild,group_id.eq.${groupId})`);
+    const access = await canReadGuildBuilds(supabaseAdmin, currentUserId, groupId);
+    if (access.error) {
+      return NextResponse.json({ error: 'Failed to verify build visibility', details: access.error }, { status: 500 });
+    }
+    const visibilityFilter = access.allowed
+      ? `visibility.eq.public,created_by.eq.${currentUserId},and(visibility.eq.guild,group_id.eq.${groupId})`
+      : `visibility.eq.public,created_by.eq.${currentUserId}`;
+    query = query.or(visibilityFilter);
   } else if (currentUserId) {
     query = query.or(`visibility.eq.public,created_by.eq.${currentUserId}`);
   } else {
     query = query.eq('visibility', 'public');
   }
 
-  const { data, error } = await query.limit(100);
+  const { data, error } = await query.order('id', { ascending: true }).limit(100);
   if (error) {
     return NextResponse.json({ error: 'Failed to load builds', details: error.message }, { status: 500 });
   }
@@ -127,16 +184,17 @@ export async function GET(request: NextRequest) {
     is_liked: likedIds.includes(build.id),
   }));
 
-  return NextResponse.json({ builds });
+  return NextResponse.json({ builds, current_user_id: currentUserId });
 }
 
 export async function POST(request: NextRequest) {
+  if (getDataBackend() === 'postgres') return standaloneBuildRequest(request, true);
   const supabaseAdmin = getSupabaseAdmin();
   if (!supabaseAdmin) {
     return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
   }
 
-  const currentUserId = await resolveSessionUserId();
+  const currentUserId = await resolveSessionUserId(request);
   if (!currentUserId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
