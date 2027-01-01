@@ -1,11 +1,10 @@
-import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, open, readFile, realpath, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { readBackupManifest, verifyBackupFiles } from './backup-manifest.mts';
 import { planExpiredBackupPairs, type VerifiedBackupMarker } from './backup-retention-plan.mts';
-import { resticSnapshotPath as snapshotPath, runLocalVerifiedBackup } from './verified-backup.mts';
+import { backupCommand as command, resticSnapshotPath as snapshotPath, runLocalVerifiedBackup } from './verified-backup.mts';
 
 type MarkerName = 'daily-last-success.json' | 'r2-daily-last-success.json';
 
@@ -45,17 +44,6 @@ async function assertDailyFixture(root: string, resticEnv: NodeJS.ProcessEnv, ma
     || (!local && !remote)) {
     throw new Error('Daily backup core requires a disposable local source and fixture repository');
   }
-}
-
-function command(program: string, args: string[], env: NodeJS.ProcessEnv, label: string) {
-  const result = spawnSync(program, args, { env, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
-  if (result.error) throw new Error(`${label} failed`, { cause: result.error });
-  if (result.status !== 0) {
-    const wrongPassword = label === 'Restic fixture upload'
-      && /wrong password|no key found/i.test(`${result.stdout}\n${result.stderr}`);
-    throw new Error(`${label} failed (exit ${result.status}${wrongPassword ? '; wrong password or no key found' : ''})`);
-  }
-  return result.stdout;
 }
 
 function markerSnapshot(snapshot: unknown) {

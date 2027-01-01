@@ -1,13 +1,143 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { Client } from 'pg';
-import { restoreBackupDatabase, validateRecoveryAdminUrl, verifyRecoveryDatabaseSettings } from '../restore-backup-database.mts';
+import type { DatabaseMetadata } from '../backup-manifest.mts';
+import { parseRecoverySettingList, restoreBackupDatabase, validateRecoveryAdminUrl, verifyRecoveryDatabaseSettings } from '../restore-backup-database.mts';
+
+test('database recovery parses PostgreSQL list-valued settings without losing quoted elements', () => {
+  assert.deepEqual(parseRecoverySettingList(''), []);
+  assert.deepEqual(parseRecoverySettingList(' \t'), []);
+  assert.deepEqual(parseRecoverySettingList('public, extensions'), ['public', 'extensions']);
+  assert.deepEqual(parseRecoverySettingList('"$user", "comma,name", "quote""name", "", path\\name'),
+    ['$user', 'comma,name', 'quote"name', '', 'path\\name']);
+  assert.deepEqual(parseRecoverySettingList('"long name that exceeds sixty three bytes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"'),
+    ['long name that exceeds sixty three bytes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx']);
+  for (const invalid of ['a,', ',a', '"unterminated', '"a" b', 'a,,b']) {
+    assert.throws(() => parseRecoverySettingList(invalid), /Invalid source database setting list/);
+  }
+});
+
+test('isolated database recovery restores database and role list settings', {
+  skip: !process.env.GP_METADATA_RESTORE_TEST_ADMIN_URL,
+}, async () => {
+  const url = validateRecoveryAdminUrl(process.env.GP_METADATA_RESTORE_TEST_ADMIN_URL!);
+  const connection = {
+    host: url.hostname, port: Number(url.port || '5432'),
+    user: decodeURIComponent(url.username), password: decodeURIComponent(url.password), ssl: false,
+  };
+  const client = new Client({ ...connection, database: 'postgres' });
+  const directory = await mkdtemp(join(tmpdir(), 'database-recovery-lists-'));
+  let sourceCreated = false;
+  let restored = false;
+  let connected = false;
+  const rolesCreated: string[] = [];
+  try {
+    await client.connect();
+    connected = true;
+    const state = await client.query<{ databases: number; roles: number }>(`
+      SELECT (SELECT count(*)::int FROM pg_database
+        WHERE datname NOT IN ('postgres', 'template0', 'template1')) AS databases,
+        (SELECT count(*)::int FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> current_user) AS roles
+    `);
+    assert.deepEqual(state.rows[0], { databases: 0, roles: 0 }, 'fixture requires a fresh disposable cluster');
+    await client.query('CREATE ROLE fixture_owner');
+    rolesCreated.push('fixture_owner');
+    await client.query("CREATE ROLE fixture_app LOGIN PASSWORD 'synthetic-only'");
+    rolesCreated.push('fixture_app');
+    await client.query('CREATE DATABASE gp_metadata_source OWNER fixture_owner');
+    sourceCreated = true;
+    await client.query('ALTER DATABASE gp_metadata_source SET search_path TO public, extensions');
+    await client.query('ALTER DATABASE gp_metadata_source SET temp_tablespaces FROM CURRENT');
+    await client.query('BEGIN');
+    try {
+      await client.query("SELECT set_config('temp_tablespaces', '  ', true)");
+      await client.query('ALTER ROLE fixture_app IN DATABASE gp_metadata_source SET temp_tablespaces FROM CURRENT');
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+    await client.query("ALTER DATABASE gp_metadata_source SET application_name TO 'scalar, ''quoted'''");
+    await client.query(`ALTER ROLE fixture_app IN DATABASE gp_metadata_source SET search_path
+      TO '$user', 'Mixed Case', 'comma,schema', 'quote"name', 'x''; select 1; --',
+      'long name that exceeds sixty three bytes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', 'back\\slash', ''`);
+    await client.query("ALTER ROLE fixture_app IN DATABASE gp_metadata_source SET application_name TO 'role, scalar'");
+    const metadata = (await client.query<DatabaseMetadata>(`
+      SELECT d.datname AS name, pg_get_userbyid(d.datdba) AS owner, d.datacl::text AS acl,
+        (SELECT json_agg(json_build_object(
+          'grantee', CASE WHEN a.grantee = 0 THEN NULL ELSE pg_get_userbyid(a.grantee) END,
+          'grantor', pg_get_userbyid(a.grantor), 'privilege', a.privilege_type, 'grantable', a.is_grantable
+        )) FROM aclexplode(COALESCE(d.datacl, acldefault('d', d.datdba))) a) AS "aclEntries",
+        (SELECT json_agg(json_build_object(
+          'role', CASE WHEN s.setrole = 0 THEN NULL ELSE pg_get_userbyid(s.setrole) END, 'values', s.setconfig
+        )) FROM pg_db_role_setting s WHERE s.setdatabase = d.oid) AS settings
+      FROM pg_database d WHERE d.datname = 'gp_metadata_source'
+    `)).rows[0];
+    assert.ok(metadata.settings.find(entry => entry.role === null)?.values.includes('temp_tablespaces='));
+    assert.ok(metadata.settings.find(entry => entry.role === 'fixture_app')?.values.includes('temp_tablespaces=  '));
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) if (/^PG/i.test(key)) delete env[key];
+    Object.assign(env, {
+      PGHOST: connection.host, PGPORT: String(connection.port), PGUSER: connection.user,
+      PGPASSWORD: connection.password, PGDATABASE: 'gp_metadata_source', PGSSLMODE: 'disable',
+    });
+    const dump = spawnSync('pg_dump', ['--format=custom', '--file', join(directory, 'database.dump')], {
+      env, encoding: 'utf8', windowsHide: true,
+    });
+    if (dump.error) throw dump.error;
+    assert.equal(dump.status, 0, dump.stderr);
+    await writeFile(join(directory, 'globals.sql'),
+      "CREATE ROLE fixture_owner;\nCREATE ROLE fixture_app LOGIN PASSWORD 'synthetic-only';\n");
+    await writeFile(join(directory, 'icons.json'), '{}');
+    const files = await Promise.all(['globals.sql', 'database.dump', 'icons.json'].map(async name => {
+      const content = await readFile(join(directory, name));
+      return { name, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') };
+    }));
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify({
+      format: 2, completedAt: new Date().toISOString(), files, databaseMetadata: metadata,
+    }));
+    await client.query('DROP DATABASE gp_metadata_source');
+    sourceCreated = false;
+    for (const role of rolesCreated.splice(0).reverse()) await client.query(`DROP ROLE ${role}`);
+
+    await restoreBackupDatabase(directory, url.href, undefined, true);
+    restored = true;
+    await verifyRecoveryDatabaseSettings(client, metadata.settings);
+    const roleClient = new Client({
+      ...connection, database: 'group_planner_recovery', user: 'fixture_app', password: 'synthetic-only',
+    });
+    await roleClient.connect();
+    try {
+      const setting = await roleClient.query<{ search_path: string }>('SHOW search_path');
+      const sourceSearchPath = metadata.settings.find(entry => entry.role === 'fixture_app')?.values
+        .find(value => value.startsWith('search_path='));
+      assert.ok(sourceSearchPath);
+      assert.equal(setting.rows[0].search_path, sourceSearchPath.slice('search_path='.length));
+    } finally {
+      await roleClient.end();
+    }
+  } finally {
+    try {
+      if (connected) {
+        if (sourceCreated) await client.query('DROP DATABASE gp_metadata_source');
+        if (restored) {
+          await client.query('DROP DATABASE group_planner_recovery');
+          await client.query('DROP ROLE fixture_app, fixture_owner');
+        }
+        for (const role of rolesCreated.reverse()) await client.query(`DROP ROLE ${role}`);
+      }
+    } finally {
+      await client.end();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+});
 
 test('database recovery rejects unsafe administrator URLs without disclosing credentials', () => {
   const user = `gp_recovery_${'a'.repeat(32)}`;

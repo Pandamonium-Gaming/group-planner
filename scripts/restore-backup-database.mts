@@ -4,6 +4,26 @@ import { dirname, join } from 'node:path';
 import { Client } from 'pg';
 import { readBackupManifest, verifyBackupFiles, type DatabaseMetadata } from './backup-manifest.mts';
 
+// Keep aligned with PostgreSQL 17 pg_dump's variable_is_guc_list_quote().
+const listQuotedSettings = new Set([
+  'local_preload_libraries', 'output_plugin_libraries', 'search_path', 'session_preload_libraries',
+  'shared_preload_libraries', 'temp_tablespaces', 'unix_socket_directories',
+]);
+
+export function parseRecoverySettingList(value: string) {
+  if (/^[ \t\n\r\f\v]*$/.test(value)) return [];
+  const items: string[] = [];
+  let remaining = value;
+  while (remaining.length) {
+    const match = /^[ \t\n\r\f\v]*(?:"((?:[^"]|"")*)"|(?!")([^, \t\n\r\f\v]+))[ \t\n\r\f\v]*(,|$)/.exec(remaining);
+    if (!match) throw new Error('Invalid source database setting list');
+    items.push(match[1] !== undefined ? match[1].replaceAll('""', '"') : match[2]);
+    remaining = remaining.slice(match[0].length);
+    if (match[3] === ',' && !remaining.length) throw new Error('Invalid source database setting list');
+  }
+  return items;
+}
+
 export function validateRecoveryAdminUrl(value: string) {
   let url: URL;
   try {
@@ -209,19 +229,38 @@ export async function restoreBackupDatabase(directory: string, adminUrl: string,
           }
           const key = value.slice(0, equals);
           const settingValue = value.slice(equals + 1);
+          const parts = listQuotedSettings.has(key.toLowerCase())
+            ? parseRecoverySettingList(settingValue) : [settingValue];
+          const valueSql = parts.length ? `= ${(await client.query<{ sql: string }>(
+            `SELECT string_agg(format('%L', item), ', ' ORDER BY position) AS sql
+             FROM unnest($1::text[]) WITH ORDINALITY AS entries(item, position)`, [parts],
+          )).rows[0].sql}` : 'FROM CURRENT';
+          let sql: string;
           if (setting.role === null) {
-            const sql = (await client.query<{ sql: string }>(
+            sql = (await client.query<{ sql: string }>(
               'SELECT format($1::text, $2::text, $3::text, $4::text) AS sql',
-              ['ALTER DATABASE %I SET %I = %L', 'group_planner_recovery', key, settingValue],
+              ['ALTER DATABASE %I SET %I %s', 'group_planner_recovery', key, valueSql],
             )).rows[0].sql;
+          } else {
+            sql = (await client.query<{ sql: string }>(
+              'SELECT format($1::text, $2::text, $3::text, $4::text, $5::text) AS sql',
+              ['ALTER ROLE %I IN DATABASE %I SET %I %s',
+                setting.role, 'group_planner_recovery', key, valueSql],
+            )).rows[0].sql;
+          }
+          if (parts.length) {
             await client.query(sql);
           } else {
-            const sql = (await client.query<{ sql: string }>(
-              'SELECT format($1::text, $2::text, $3::text, $4::text, $5::text) AS sql',
-              ['ALTER ROLE %I IN DATABASE %I SET %I = %L',
-                setting.role, 'group_planner_recovery', key, settingValue],
-            )).rows[0].sql;
-            await client.query(sql);
+            // FROM CURRENT retains an empty list without turning it into a quoted empty element.
+            await client.query('BEGIN');
+            try {
+              await client.query('SELECT pg_catalog.set_config($1, $2, true)', [key, settingValue]);
+              await client.query(sql);
+              await client.query('COMMIT');
+            } catch (error) {
+              await client.query('ROLLBACK');
+              throw error;
+            }
           }
         }
       }
