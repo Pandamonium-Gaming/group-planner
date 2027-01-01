@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the Group Planner backup daily
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 UTC
+Persistent=true
+Unit=group-planner-backup.service
+
+[Install]
+WantedBy=timers.target

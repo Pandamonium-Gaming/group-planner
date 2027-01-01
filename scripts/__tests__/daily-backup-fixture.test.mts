@@ -20,8 +20,8 @@ test('daily backup refuses non-fixture destinations and overlapping runs without
     S3_ENDPOINT: 'http://127.0.0.1:3900', S3_REGION: 'garage', S3_BUCKET: 'group-icons',
     S3_ACCESS_KEY: 'synthetic', S3_SECRET_KEY: 'synthetic',
   };
-  const run = (overrides: Record<string, string> = {}) => {
-    const result = spawnSync(process.execPath, ['--import', 'tsx', resolve('scripts', 'rehearse-daily-backup.mts')], {
+  const run = (action: string, overrides: Record<string, string> = {}) => {
+    const result = spawnSync(process.execPath, ['--import', 'tsx', resolve('scripts', 'rehearse-daily-backup.mts'), action], {
       env: { ...env, ...overrides }, encoding: 'utf8', windowsHide: true,
     });
     if (result.error) throw result.error;
@@ -30,21 +30,25 @@ test('daily backup refuses non-fixture destinations and overlapping runs without
   await mkdir(root);
   try {
     await writeFile(marker, previous);
-    for (const repository of [
-      `s3:http://192.0.2.1:3900/backup-fixtures/${prefix}`,
-      's3:http://127.0.0.1:3900/backup-fixtures/not-a-daily-fixture',
-    ]) {
-      const result = run({ GP_DAILY_FIXTURE_REPOSITORY: repository });
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /requires the disposable loopback database and Garage fixture repository/);
-      assert.equal(await readFile(marker, 'utf8'), previous);
+    for (const action of ['backup', 'recover', 'plan-retention', 'prune-retention']) {
+      for (const repository of [
+        `s3:http://192.0.2.1:3900/backup-fixtures/${prefix}`,
+        's3:http://127.0.0.1:3900/backup-fixtures/not-a-daily-fixture',
+      ]) {
+        const result = run(action, { GP_DAILY_FIXTURE_REPOSITORY: repository });
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /requires the disposable loopback database and Garage fixture repository/);
+        assert.equal(await readFile(marker, 'utf8'), previous);
+      }
     }
     await writeFile(lock, 'existing run');
-    const overlapping = run();
-    assert.notEqual(overlapping.status, 0);
-    assert.match(overlapping.stderr, /EEXIST/);
-    assert.equal(await readFile(marker, 'utf8'), previous);
-    assert.equal(await readFile(lock, 'utf8'), 'existing run');
+    for (const action of ['backup', 'recover', 'plan-retention', 'prune-retention']) {
+      const overlapping = run(action);
+      assert.notEqual(overlapping.status, 0);
+      assert.match(overlapping.stderr, /EEXIST/);
+      assert.equal(await readFile(marker, 'utf8'), previous);
+      assert.equal(await readFile(lock, 'utf8'), 'existing run');
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

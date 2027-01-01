@@ -1,4 +1,5 @@
 import { getPrisma } from '@/server/data/prisma';
+import { isStarCitizenSlug } from '@/lib/games';
 import { groupLock, MemberRequestError, memberId } from './member-request';
 import { syncStandaloneSubscriberShips } from './subscriber-service';
 
@@ -13,7 +14,7 @@ export async function maintainStandaloneCharacterShips(characterId: string) {
     const current = await tx.members.findFirst({ where: { id: characterId, group_id: groupId, game_slug: 'starcitizen' } });
     if (!current) throw new MemberRequestError(404, 'Star Citizen character not found');
     const configured = await tx.group_games.findMany({ where: { group_id: groupId } });
-    if (configured.length && !configured.some(game => game.game_slug === 'starcitizen' && !game.archived)) {
+    if (configured.length && !configured.some(game => isStarCitizenSlug(game.game_slug) && !game.archived)) {
       return { skipped: true };
     }
     const pledged = await tx.character_ships.findMany({ where: { character_id: characterId, ownership_type: 'pledged' }, select: { ship_id: true } });

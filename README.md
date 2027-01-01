@@ -379,7 +379,10 @@ This profile adds:
 
 ### Production-like app + db stack
 
-Use this when you want the production app settings plus a local Postgres container:
+This is a disposable validation profile, not a production deployment: its
+database uses a published sample password. Do not use real data or credentials.
+
+Use it to validate production app settings with a local Postgres container:
 
 ```powershell
 docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.prod.stack.yml up --build -d
