@@ -1166,9 +1166,9 @@ replay preceded these checks.
 The metadata replay handles PostgreSQL 17's built-in list-quoted settings,
 including `search_path`, as lists rather than single literals. A disposable
 PostgreSQL 17 restore verified database and per-role lists with embedded commas,
-quotes and empty elements, as well as scalar settings. Other PostgreSQL versions
-and extension-defined settings require separate review; this is not evidence
-of full configuration parity.
+quotes, empty elements and raw empty lists, as well as scalar settings. Other
+PostgreSQL versions and extension-defined settings require separate review; this
+is not evidence of full configuration parity.
 
 On 2027-01-01, `scripts/check-standalone.mts` passed 140 of 141 tests against
 disposable PostgreSQL 17 with all 15 Prisma migrations applied. The skipped test
