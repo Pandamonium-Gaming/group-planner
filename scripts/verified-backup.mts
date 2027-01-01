@@ -9,7 +9,11 @@ import { exportLocalDatabaseBackup } from './online-backup-export.mts';
 export function backupCommand(program: string, args: string[], env: NodeJS.ProcessEnv, label: string) {
   const result = spawnSync(program, args, { env, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
   if (result.error) throw new Error(`${label} failed`, { cause: result.error });
-  if (result.status !== 0) throw new Error(`${label} failed (exit ${result.status})`);
+  if (result.status !== 0) {
+    const wrongPassword = label === 'Restic fixture upload'
+      && /wrong password|no key found/i.test(`${result.stdout}\n${result.stderr}`);
+    throw new Error(`${label} failed (exit ${result.status}${wrongPassword ? '; wrong password or no key found' : ''})`);
+  }
   return result.stdout;
 }
 
