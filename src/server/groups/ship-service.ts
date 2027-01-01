@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { getPrisma } from '@/server/data/prisma';
 import { getGroupPermissionsSnapshot } from '@/server/permissions/group-permissions-service';
 import { getRoleHierarchy } from '@/lib/permissions';
+import { isStarCitizenSlug } from '@/lib/games';
 import shipsData from '@/config/games/star-citizen-ships.json';
 import { groupLock, MemberRequestError, memberId, memberObject } from './member-request';
 import { shipOverviewCharacterSelect } from './ship-contract';
@@ -16,11 +17,13 @@ export async function requireShipMutationAccess(tx: Prisma.TransactionClient, us
   ownerId: string | null, action: 'add' | 'delete' | 'subscriber') {
   const snapshot = await shipAccess(tx, userId, groupId);
   const configuredGames = await tx.group_games.findMany({ where: { group_id: groupId } });
-  if (configuredGames.length && !configuredGames.some(row => row.game_slug === 'starcitizen' && !row.archived)) {
+  if (configuredGames.length && !configuredGames.some(row => isStarCitizenSlug(row.game_slug) && !row.archived)) {
     throw new MemberRequestError(409, 'Game is disabled or archived');
   }
   const config = await tx.game_ship_permissions.findUnique({
     where: { group_id_game_slug: { group_id: groupId, game_slug: 'starcitizen' } },
+  }) ?? await tx.game_ship_permissions.findUnique({
+    where: { group_id_game_slug: { group_id: groupId, game_slug: 'star-citizen' } },
   });
   const hierarchy = getRoleHierarchy();
   const minimum = config?.min_role ?? 'member';

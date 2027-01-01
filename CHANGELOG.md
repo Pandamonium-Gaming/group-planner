@@ -185,6 +185,8 @@
 
 ### Fixed
 
+* Preserved Request headers in the API client unless explicitly overridden.
+* Honoured legacy Star Citizen game and ship-permission slugs during standalone ship and subscriber operations and maintenance.
 * Bound the production-like validation database to loopback instead of all interfaces.
 * Prevented isolated database recovery from granting default public database access before its source privileges are reviewed.
 * Allowed the image optimizer to load versioned standalone group icons without allowing query strings on other local images, and included its configuration in the runtime image.

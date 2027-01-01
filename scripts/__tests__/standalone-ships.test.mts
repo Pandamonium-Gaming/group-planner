@@ -208,6 +208,41 @@ test('standalone ships and subscriber changes are authorized, atomic and local',
       assert.deepEqual(await shipIds(subscriber.id), []);
     });
 
+    await t.test('legacy Star Citizen configuration supports ships, subscriber changes and maintenance', async () => {
+      t.mock.timers.setTime(Date.UTC(2026, 1, 15, 12));
+      const character = await create();
+      await database.group_games.create({ data: { group_id: groupId, game_slug: 'star-citizen', archived: false } });
+      try {
+        const created = await create({ subscriber_tier: 'centurion' });
+        assert.deepEqual(await shipIds(created.id), ['starlancer-max']);
+        const ship = await addShip('member', character.id, '125a');
+        assert.ok('ship' in ship && ship.ship);
+        await mutate('update_character', character.id, { subscriber_tier: 'centurion' });
+        await mutate('update_character', character.id, { subscriber_tier: null });
+        await database.game_ship_permissions.create({ data: { group_id: groupId, game_slug: 'star-citizen', min_role: 'officer' } });
+        await denied(addShip('member', character.id));
+        await denied(mutateStandaloneShip(users.member, { group_id: groupId, ship_record_id: ship.ship.id }, 'delete'));
+        await denied(mutate('update_character', character.id, { subscriber_tier: 'centurion' }));
+
+        await database.game_ship_permissions.create({ data: { group_id: groupId, game_slug: 'starcitizen', min_role: 'member' } });
+        await mutateStandaloneShip(users.member, { group_id: groupId, ship_record_id: ship.ship.id }, 'delete');
+        await mutate('update_character', character.id, { subscriber_tier: 'centurion' });
+        await database.character_ships.deleteMany({ where: { character_id: character.id, ownership_type: 'subscriber' } });
+        assert.deepEqual(await maintainStandaloneCharacterShips(character.id), { skipped: false });
+        assert.deepEqual(await shipIds(character.id), ['starlancer-max']);
+        await database.game_ship_permissions.delete({ where: { group_id_game_slug: { group_id: groupId, game_slug: 'starcitizen' } } });
+        await denied(mutate('update_character', character.id, { subscriber_tier: null }));
+
+        await database.group_games.update({ where: { group_id_game_slug: { group_id: groupId, game_slug: 'star-citizen' } }, data: { archived: true } });
+        await denied(addShip('admin', character.id), 409);
+        await denied(mutate('update_character', character.id, { subscriber_tier: null }), 409);
+        assert.deepEqual(await maintainStandaloneCharacterShips(character.id), { skipped: true });
+      } finally {
+        await database.game_ship_permissions.deleteMany({ where: { group_id: groupId } });
+        await database.group_games.deleteMany({ where: { group_id: groupId } });
+      }
+    });
+
     await t.test('archived games prohibit both ship mutations and subscriber changes', async () => {
       await database.group_games.create({ data: { group_id: groupId, game_slug: 'starcitizen', archived: true } });
       await denied(addShip('admin', own.id), 409);
