@@ -11,12 +11,14 @@ import type { DatabaseMetadata } from '../backup-manifest.mts';
 import { parseRecoverySettingList, restoreBackupDatabase, validateRecoveryAdminUrl, verifyRecoveryDatabaseSettings } from '../restore-backup-database.mts';
 
 test('database recovery parses PostgreSQL list-valued settings without losing quoted elements', () => {
+  assert.deepEqual(parseRecoverySettingList(''), []);
+  assert.deepEqual(parseRecoverySettingList(' \t'), []);
   assert.deepEqual(parseRecoverySettingList('public, extensions'), ['public', 'extensions']);
   assert.deepEqual(parseRecoverySettingList('"$user", "comma,name", "quote""name", "", path\\name'),
     ['$user', 'comma,name', 'quote"name', '', 'path\\name']);
   assert.deepEqual(parseRecoverySettingList('"long name that exceeds sixty three bytes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"'),
     ['long name that exceeds sixty three bytes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx']);
-  for (const invalid of ['', 'a,', ',a', '"unterminated', '"a" b', 'a,,b']) {
+  for (const invalid of ['a,', ',a', '"unterminated', '"a" b', 'a,,b']) {
     assert.throws(() => parseRecoverySettingList(invalid), /Invalid source database setting list/);
   }
 });
@@ -51,7 +53,16 @@ test('isolated database recovery restores database and role list settings', {
     await client.query('CREATE DATABASE gp_metadata_source OWNER fixture_owner');
     sourceCreated = true;
     await client.query('ALTER DATABASE gp_metadata_source SET search_path TO public, extensions');
-    await client.query("ALTER DATABASE gp_metadata_source SET temp_tablespaces TO ''");
+    await client.query('ALTER DATABASE gp_metadata_source SET temp_tablespaces FROM CURRENT');
+    await client.query('BEGIN');
+    try {
+      await client.query("SELECT set_config('temp_tablespaces', '  ', true)");
+      await client.query('ALTER ROLE fixture_app IN DATABASE gp_metadata_source SET temp_tablespaces FROM CURRENT');
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
     await client.query("ALTER DATABASE gp_metadata_source SET application_name TO 'scalar, ''quoted'''");
     await client.query(`ALTER ROLE fixture_app IN DATABASE gp_metadata_source SET search_path
       TO '$user', 'Mixed Case', 'comma,schema', 'quote"name', 'x''; select 1; --',
@@ -68,6 +79,8 @@ test('isolated database recovery restores database and role list settings', {
         )) FROM pg_db_role_setting s WHERE s.setdatabase = d.oid) AS settings
       FROM pg_database d WHERE d.datname = 'gp_metadata_source'
     `)).rows[0];
+    assert.ok(metadata.settings.find(entry => entry.role === null)?.values.includes('temp_tablespaces='));
+    assert.ok(metadata.settings.find(entry => entry.role === 'fixture_app')?.values.includes('temp_tablespaces=  '));
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (/^PG/i.test(key)) delete env[key];
     Object.assign(env, {
